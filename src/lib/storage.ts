@@ -1,0 +1,320 @@
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import fs from "fs/promises";
+import path from "path";
+import {
+  ParticipantRecord,
+  PayoutSummary,
+  SavedTrialRecord,
+} from "@/types/experiment";
+
+const LOCAL_DATA_DIR = path.join(process.cwd(), ".local-data");
+const LOCAL_PARTICIPANTS_FILE = path.join(LOCAL_DATA_DIR, "participants.json");
+const LOCAL_TRIALS_FILE = path.join(LOCAL_DATA_DIR, "trials.json");
+
+export function isSupabaseConfigured(): boolean {
+  return Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.SUPABASE_SERVICE_ROLE_KEY
+  );
+}
+
+function getSupabaseAdmin(): SupabaseClient {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) {
+    throw new Error(
+      "Supabase environment variables are missing. Set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY."
+    );
+  }
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+async function ensureLocalDir() {
+  if (process.env.VERCEL === "1") {
+    throw new Error(
+      "Local fallback storage cannot be used on Vercel. Please configure Supabase environment variables."
+    );
+  }
+  await fs.mkdir(LOCAL_DATA_DIR, { recursive: true });
+}
+
+async function readLocalJson<T>(filePath: string, fallback: T): Promise<T> {
+  try {
+    const raw = await fs.readFile(filePath, "utf-8");
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeLocalJson<T>(filePath: string, data: T): Promise<void> {
+  await ensureLocalDir();
+  await fs.writeFile(filePath, JSON.stringify(data, null, 2), "utf-8");
+}
+
+export async function createParticipant(
+  record: ParticipantRecord
+): Promise<ParticipantRecord> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseAdmin();
+    const { data, error } = await sb
+      .from("participants")
+      .insert({
+        id: record.id,
+        external_id: record.externalId,
+        platform: record.platform,
+        language: record.language,
+        study_id: record.studyId,
+        session_id: record.sessionId,
+        belief_incentive_arm: record.beliefIncentiveArm,
+        prng_seed: record.prngSeed,
+        trial_schedule: record.trialSchedule,
+        quiz_attempts: record.quizAttempts,
+        consent_accepted_at: record.consentAcceptedAt,
+      })
+      .select("*")
+      .single();
+
+    if (error) throw new Error(`Supabase insert participant failed: ${error.message}`);
+    return mapParticipantRow(data);
+  }
+
+  const all = await readLocalJson<ParticipantRecord[]>(LOCAL_PARTICIPANTS_FILE, []);
+  all.push(record);
+  await writeLocalJson(LOCAL_PARTICIPANTS_FILE, all);
+  return record;
+}
+
+export async function getParticipantById(
+  id: string
+): Promise<ParticipantRecord | null> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseAdmin();
+    const { data, error } = await sb
+      .from("participants")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+    if (error) throw new Error(`Supabase fetch participant failed: ${error.message}`);
+    return data ? mapParticipantRow(data) : null;
+  }
+
+  const all = await readLocalJson<ParticipantRecord[]>(LOCAL_PARTICIPANTS_FILE, []);
+  return all.find((p) => p.id === id) ?? null;
+}
+
+export async function updateParticipantProgress(
+  id: string,
+  updates: {
+    quizAttempts?: number;
+    consentAcceptedAt?: string;
+    completedAt?: string;
+    payoutSummary?: PayoutSummary;
+  }
+): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseAdmin();
+    const payload: Record<string, unknown> = {};
+    if (updates.quizAttempts !== undefined) payload.quiz_attempts = updates.quizAttempts;
+    if (updates.consentAcceptedAt !== undefined)
+      payload.consent_accepted_at = updates.consentAcceptedAt;
+    if (updates.completedAt !== undefined) payload.completed_at = updates.completedAt;
+    if (updates.payoutSummary !== undefined) {
+      payload.payout_summary = updates.payoutSummary;
+      payload.choice_bonus_trial_index = updates.payoutSummary.choiceTrialIndex;
+      payload.belief_bonus_trial_index = updates.payoutSummary.beliefTrialIndex;
+      payload.base_pay = updates.payoutSummary.basePay;
+      payload.choice_bonus = updates.payoutSummary.choiceBonus;
+      payload.belief_bonus = updates.payoutSummary.beliefBonus;
+      payload.total_pay = updates.payoutSummary.totalPay;
+    }
+
+    const { error } = await sb.from("participants").update(payload).eq("id", id);
+    if (error) throw new Error(`Supabase update participant failed: ${error.message}`);
+    return;
+  }
+
+  const all = await readLocalJson<ParticipantRecord[]>(LOCAL_PARTICIPANTS_FILE, []);
+  const idx = all.findIndex((p) => p.id === id);
+  if (idx >= 0) {
+    all[idx] = {
+      ...all[idx],
+      ...(updates.quizAttempts !== undefined ? { quizAttempts: updates.quizAttempts } : {}),
+      ...(updates.consentAcceptedAt !== undefined
+        ? { consentAcceptedAt: updates.consentAcceptedAt }
+        : {}),
+      ...(updates.completedAt !== undefined ? { completedAt: updates.completedAt } : {}),
+      ...(updates.payoutSummary !== undefined
+        ? { payoutSummary: updates.payoutSummary }
+        : {}),
+    };
+    await writeLocalJson(LOCAL_PARTICIPANTS_FILE, all);
+  }
+}
+
+export async function saveTrialRecord(record: SavedTrialRecord): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseAdmin();
+    const { error } = await sb.from("trials").upsert(
+      {
+        participant_id: record.participantId,
+        trial_index: record.trialIndex,
+        is_practice: record.isPractice,
+        condition_id: record.conditionId,
+        rep_set: record.repSet,
+        prior_strength: record.priorStrength,
+        favored_card: record.favoredCard,
+        prior_b: record.priorB,
+        signal_diagnosticity: record.signalDiagnosticity,
+        supply_mode: record.supplyMode,
+        refresh_interval_ms: record.refreshIntervalMs,
+        stake_level: record.stakeLevel,
+        stake_amount: record.stakeAmount,
+        cost_per_signal: record.costPerSignal,
+        true_state: record.trueState,
+        signals_generated: record.signalsGenerated,
+        signals_observed_count: record.signalsObservedCount,
+        signals_observed: record.signalsObserved,
+        slider_events: record.sliderEvents,
+        committed_revisions: record.committedRevisions,
+        final_report: record.finalReport,
+        stopping_time_ms: record.stoppingTimeMs,
+        chosen_card: record.chosenCard,
+        mismatch_guard_count: record.mismatchGuardCount,
+        mismatch_confirmed: record.mismatchConfirmed,
+        is_correct: record.isCorrect,
+        choice_net_payoff: record.choiceNetPayoff,
+        bayesian_final_b: record.bayesianFinalB,
+      },
+      { onConflict: "participant_id,is_practice,trial_index" }
+    );
+    if (error) throw new Error(`Supabase upsert trial failed: ${error.message}`);
+    return;
+  }
+
+  const all = await readLocalJson<SavedTrialRecord[]>(LOCAL_TRIALS_FILE, []);
+  const existingIdx = all.findIndex(
+    (t) =>
+      t.participantId === record.participantId &&
+      t.isPractice === record.isPractice &&
+      t.trialIndex === record.trialIndex
+  );
+  if (existingIdx >= 0) {
+    all[existingIdx] = record;
+  } else {
+    all.push(record);
+  }
+  await writeLocalJson(LOCAL_TRIALS_FILE, all);
+}
+
+export async function getTrialsForParticipant(
+  participantId: string
+): Promise<SavedTrialRecord[]> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseAdmin();
+    const { data, error } = await sb
+      .from("trials")
+      .select("*")
+      .eq("participant_id", participantId)
+      .order("is_practice", { ascending: false })
+      .order("trial_index", { ascending: true });
+    if (error) throw new Error(`Supabase fetch trials failed: ${error.message}`);
+    return (data ?? []).map(mapTrialRow);
+  }
+
+  const all = await readLocalJson<SavedTrialRecord[]>(LOCAL_TRIALS_FILE, []);
+  return all
+    .filter((t) => t.participantId === participantId)
+    .sort((a, b) => Number(b.isPractice) - Number(a.isPractice) || a.trialIndex - b.trialIndex);
+}
+
+export async function listAllExportData(): Promise<{
+  storageMode: "supabase" | "local_preview";
+  participants: ParticipantRecord[];
+  trials: SavedTrialRecord[];
+}> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseAdmin();
+    const [{ data: pData, error: pErr }, { data: tData, error: tErr }] = await Promise.all([
+      sb.from("participants").select("*").order("created_at", { ascending: false }),
+      sb.from("trials").select("*").order("created_at", { ascending: true }),
+    ]);
+    if (pErr) throw new Error(pErr.message);
+    if (tErr) throw new Error(tErr.message);
+    return {
+      storageMode: "supabase",
+      participants: (pData ?? []).map(mapParticipantRow),
+      trials: (tData ?? []).map(mapTrialRow),
+    };
+  }
+
+  const [participants, trials] = await Promise.all([
+    readLocalJson<ParticipantRecord[]>(LOCAL_PARTICIPANTS_FILE, []),
+    readLocalJson<SavedTrialRecord[]>(LOCAL_TRIALS_FILE, []),
+  ]);
+  return {
+    storageMode: "local_preview",
+    participants: participants.sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    ),
+    trials,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapParticipantRow(row: any): ParticipantRecord {
+  return {
+    id: row.id,
+    externalId: row.external_id,
+    platform: row.platform,
+    language: (row.language === "ja" ? "ja" : "en"),
+    studyId: row.study_id,
+    sessionId: row.session_id,
+    beliefIncentiveArm: row.belief_incentive_arm,
+    prngSeed: row.prng_seed,
+    trialSchedule: row.trial_schedule,
+    quizAttempts: row.quiz_attempts,
+    consentAcceptedAt: row.consent_accepted_at,
+    completedAt: row.completed_at,
+    payoutSummary: row.payout_summary,
+    createdAt: row.created_at,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapTrialRow(row: any): SavedTrialRecord {
+  return {
+    id: row.id,
+    participantId: row.participant_id,
+    trialIndex: row.trial_index,
+    isPractice: row.is_practice,
+    conditionId: row.condition_id,
+    repSet: row.rep_set,
+    priorStrength: Number(row.prior_strength),
+    favoredCard: row.favored_card,
+    priorB: Number(row.prior_b),
+    signalDiagnosticity: Number(row.signal_diagnosticity),
+    supplyMode: row.supply_mode,
+    refreshIntervalMs: row.refresh_interval_ms,
+    stakeLevel: row.stake_level,
+    stakeAmount: Number(row.stake_amount),
+    costPerSignal: Number(row.cost_per_signal),
+    trueState: row.true_state,
+    signalsGenerated: row.signals_generated,
+    signalsObservedCount: row.signals_observed_count,
+    signalsObserved: row.signals_observed,
+    sliderEvents: row.slider_events,
+    committedRevisions: row.committed_revisions,
+    finalReport: Number(row.final_report),
+    stoppingTimeMs: row.stopping_time_ms,
+    chosenCard: row.chosen_card,
+    mismatchGuardCount: Number(row.mismatch_guard_count ?? 0),
+    mismatchConfirmed: Boolean(row.mismatch_confirmed ?? false),
+    isCorrect: row.is_correct,
+    choiceNetPayoff: Number(row.choice_net_payoff),
+    bayesianFinalB: Number(row.bayesian_final_b),
+    createdAt: row.created_at,
+  };
+}

@@ -1,0 +1,121 @@
+import { NextRequest, NextResponse } from "next/server";
+import crypto from "crypto";
+import { EXPERIMENT_CONFIG } from "@/config/experiment";
+import { computeBsrScore, getReportAtTime } from "@/lib/bayesian";
+import {
+  getParticipantById,
+  getTrialsForParticipant,
+  updateParticipantProgress,
+} from "@/lib/storage";
+import { PayoutSummary } from "@/types/experiment";
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const participantId = String(body.participantId || "");
+    if (!participantId) {
+      return NextResponse.json({ error: "Missing participantId" }, { status: 400 });
+    }
+
+    const participant = await getParticipantById(participantId);
+    if (!participant) {
+      return NextResponse.json({ error: "Participant not found" }, { status: 404 });
+    }
+
+    // Idempotent: if already completed, return existing payoutSummary
+    if (participant.payoutSummary) {
+      return NextResponse.json({ payoutSummary: participant.payoutSummary });
+    }
+
+    const allTrials = await getTrialsForParticipant(participantId);
+    const mainTrials = allTrials.filter((t) => !t.isPractice);
+
+    if (mainTrials.length === 0) {
+      return NextResponse.json(
+        { error: "No completed main trials found for participant." },
+        { status: 400 }
+      );
+    }
+
+    // 1. Randomly pick 1 main trial for Choice Bonus
+    const choicePickPos = crypto.randomInt(0, mainTrials.length);
+    const choiceTrial = mainTrials[choicePickPos];
+    const choiceSignalCostTotal = Number(
+      (choiceTrial.signalsObservedCount * choiceTrial.costPerSignal).toFixed(2)
+    );
+    const choiceBonus = Number(Math.max(0, choiceTrial.choiceNetPayoff).toFixed(2));
+
+    // 2. Belief bonus (decoupled from choice trial whenever >= 2 main trials exist)
+    let beliefTrialIndex: number | null = null;
+    let beliefEvalTimeMs: number | null = null;
+    let beliefReportAtEval: number | null = null;
+    let beliefTrialTrueState = null;
+    let bsrScore: number | null = null;
+    let bsrRandomDraw: number | null = null;
+    let beliefBonus: number = EXPERIMENT_CONFIG.noIncentiveFlatBonus;
+
+    if (participant.beliefIncentiveArm === "incentivized") {
+      const candidatePool =
+        mainTrials.length > 1
+          ? mainTrials.filter((_, idx) => idx !== choicePickPos)
+          : mainTrials;
+      const beliefPick = candidatePool[crypto.randomInt(0, candidatePool.length)];
+      beliefTrialIndex = beliefPick.trialIndex;
+      beliefTrialTrueState = beliefPick.trueState;
+
+      // Uniformly draw t* in [0, stoppingTimeMs]
+      beliefEvalTimeMs = crypto.randomInt(
+        0,
+        Math.max(1, beliefPick.stoppingTimeMs) + 1
+      );
+      beliefReportAtEval = getReportAtTime(
+        beliefPick.priorB,
+        beliefPick.committedRevisions,
+        beliefEvalTimeMs
+      );
+      bsrScore = Number(
+        computeBsrScore(beliefReportAtEval, beliefPick.trueState).toFixed(4)
+      );
+      bsrRandomDraw = Number((crypto.randomInt(0, 10000) / 10000).toFixed(4));
+      beliefBonus =
+        bsrRandomDraw <= bsrScore ? EXPERIMENT_CONFIG.beliefBonusAmount : 0.0;
+    }
+
+    const basePay = EXPERIMENT_CONFIG.basePay;
+    const totalPay = Number((basePay + choiceBonus + beliefBonus).toFixed(2));
+
+    const payoutSummary: PayoutSummary = {
+      basePay,
+      choiceTrialIndex: choiceTrial.trialIndex,
+      choiceTrialChosenCard: choiceTrial.chosenCard,
+      choiceTrialTrueState: choiceTrial.trueState,
+      choiceTrialCorrect: choiceTrial.isCorrect,
+      choiceTrialSignalsCount: choiceTrial.signalsObservedCount,
+      choiceTrialStake: choiceTrial.stakeAmount,
+      choiceTrialSignalCostTotal: choiceSignalCostTotal,
+      choiceBonus,
+      beliefIncentiveArm: participant.beliefIncentiveArm,
+      beliefTrialIndex,
+      beliefEvalTimeMs,
+      beliefReportAtEval,
+      beliefTrialTrueState,
+      bsrScore,
+      bsrRandomDraw,
+      beliefBonus,
+      totalPay,
+    };
+
+    await updateParticipantProgress(participantId, {
+      completedAt: new Date().toISOString(),
+      payoutSummary,
+    });
+
+    return NextResponse.json({ payoutSummary });
+  } catch (err) {
+    console.error("Error in /api/session/complete:", err);
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Internal server error" },
+      { status: 500 }
+    );
+  }
+}

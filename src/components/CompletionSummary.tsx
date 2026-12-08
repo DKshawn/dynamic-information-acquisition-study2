@@ -1,0 +1,117 @@
+"use client";
+
+import React from "react";
+import { EXPERIMENT_CONFIG } from "@/config/experiment";
+import { formatMoney, Lang, TRANSLATIONS } from "@/lib/i18n";
+import { PayoutSummary, PlatformSource } from "@/types/experiment";
+
+interface CompletionSummaryProps {
+  lang: Lang;
+  participantId: string;
+  externalId: string;
+  platform: PlatformSource;
+  payout: PayoutSummary;
+}
+
+export default function CompletionSummary({
+  lang,
+  participantId,
+  externalId,
+  platform,
+  payout,
+}: CompletionSummaryProps) {
+  const t = TRANSLATIONS[lang].completion;
+  const completionUrl = EXPERIMENT_CONFIG.prolificCompletionUrl;
+  const showProlificButton =
+    Boolean(completionUrl) &&
+    (platform === "prolific" || EXPERIMENT_CONFIG.platformMode === "prolific");
+
+  return (
+    <div className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-8 shadow-sm space-y-6">
+      <div className="text-center space-y-2 border-b border-slate-100 pb-5">
+        <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold uppercase tracking-wider text-emerald-800">
+          {t.badge}
+        </span>
+        <h1 className="text-2xl font-extrabold text-slate-900">{t.title}</h1>
+        <p className="text-sm text-slate-600">
+          {t.participantId} <code>{externalId}</code> | {t.sessionRef}{" "}
+          <code className="text-xs">{participantId.slice(0, 8)}</code>
+        </p>
+      </div>
+
+      <div className="space-y-3 text-sm">
+        <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3 border border-slate-200">
+          <span className="font-medium text-slate-700">{t.basePay}</span>
+          <span className="font-bold text-slate-900">
+            {formatMoney(payout.basePay, lang)}
+          </span>
+        </div>
+
+        <div className="rounded-xl bg-slate-50 px-4 py-3 border border-slate-200 space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="font-medium text-slate-700">
+              {t.choiceBonusTitle(payout.choiceTrialIndex)}
+            </span>
+            <span className="font-bold text-slate-900">
+              {formatMoney(payout.choiceBonus, lang)}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500">
+            {t.choiceBonusSub(
+              payout.choiceTrialChosenCard,
+              payout.choiceTrialTrueState,
+              payout.choiceTrialSignalsCount,
+              formatMoney(payout.choiceTrialSignalCostTotal, lang)
+            )}
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-slate-50 px-4 py-3 border border-slate-200 space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="font-medium text-slate-700">
+              {payout.beliefIncentiveArm === "incentivized"
+                ? t.beliefBonusIncTitle(payout.beliefTrialIndex ?? 1)
+                : t.beliefBonusFlatTitle}
+            </span>
+            <span className="font-bold text-slate-900">
+              {formatMoney(payout.beliefBonus, lang)}
+            </span>
+          </div>
+          {payout.beliefIncentiveArm === "incentivized" &&
+            payout.bsrScore !== null && (
+              <p className="text-xs text-slate-500">
+                {t.beliefBonusSub(
+                  (payout.beliefEvalTimeMs! / 1000).toFixed(2),
+                  Math.round((payout.beliefReportAtEval ?? 0) * 100),
+                  payout.bsrScore.toFixed(3),
+                  payout.bsrRandomDraw?.toFixed(3) ?? "0.000"
+                )}
+              </p>
+            )}
+        </div>
+
+        <div className="flex items-center justify-between rounded-xl bg-slate-900 px-5 py-4 text-white">
+          <span className="text-base font-bold">{t.totalEarnings}</span>
+          <span className="text-2xl font-extrabold">
+            {formatMoney(payout.totalPay, lang)}
+          </span>
+        </div>
+      </div>
+
+      {showProlificButton ? (
+        <div className="pt-2 text-center">
+          <a
+            href={completionUrl}
+            className="inline-block rounded-xl bg-emerald-600 px-6 py-3 text-sm font-bold text-white hover:bg-emerald-700"
+          >
+            {t.returnProlific}
+          </a>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-center text-sm text-blue-950">
+          {t.savedNote(participantId.slice(0, 8))}
+        </div>
+      )}
+    </div>
+  );
+}

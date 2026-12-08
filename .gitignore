@@ -1,0 +1,13 @@
+# dependencies
+node_modules/
+.next/
+out/
+
+# local env & local fallback storage
+.env*.local
+.local-data/
+
+# misc
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
