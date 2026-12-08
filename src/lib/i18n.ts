@@ -304,9 +304,9 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       step2ReadyNote: "Once all 20 signals have appeared in a round, no more fees are charged and a banner will remind you to make your choice.",
       step2Shot1Caption: "Self-Paced Mode & Slider Leaning Left (Card A)",
       step2Shot2Caption: "Outcome Screen After Choosing a Card",
-      step2SliderTitle: "2. Mouse Slider & Independent Stop Buttons",
+      step2SliderTitle: "2. Mouse Slider & Stop Buttons",
       step2SliderBody:
-        "Drag or click the slider with your mouse (blue left = Card A, red right = Card B). Pulling the slider to 100% does NOT end the round—you always finish by clicking Stop & Choose Card A or Stop & Choose Card B. If you accidentally click the opposite button from your slider, a pause popup lets you go back without losing time.",
+        "Drag or click the slider with your mouse (blue left = Card A, red right = Card B). Moving the slider to 100% does NOT end the round—when you are ready to stop, click Stop & Choose Card A or Stop & Choose Card B.",
       backBtn: "← Back",
       nextToStep3: "Next: How Payoffs Work →",
       step3Pay1Title: "1. Guaranteed Base Pay + Two Independent Bonuses",
@@ -594,9 +594,9 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         "※ 上限の20回に達するとそれ以上の費用はかからず、選択を促す案内が表示されます。",
       step2Shot1Caption: "自己ペースモード＆カードA寄り（左）の画面例",
       step2Shot2Caption: "カード選択後の結果フィードバック画面",
-      step2SliderTitle: "2. マウススライダーと誤操作防止機能",
+      step2SliderTitle: "2. マウススライダーと回答の確定ボタン",
       step2SliderBody:
-        "スライダー（左＝青のカードA、右＝赤のカードB）を端の100%まで動かしても自動提出はされません。必ず「停止してカードAを選ぶ」または「停止してカードBを選ぶ」ボタンを押して確定してください。万一スライダーと逆側のボタンを押し間違えても、確認ポップアップが出てその間シグナル配信は一時停止するので安心です。",
+        "スライダー（左＝青のカードA、右＝赤のカードB）を端の100%まで動かしても自動提出はされません。決断できたら「停止してカードAを選ぶ」または「停止してカードBを選ぶ」ボタンを押して確定してください。",
       backBtn: "← 戻る",
       nextToStep3: "次へ：報酬の仕組み →",
       step3Pay1Title: "1. 固定参加報酬 ＋ 2つの独立したボーナス",

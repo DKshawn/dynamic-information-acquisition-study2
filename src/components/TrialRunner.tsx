@@ -841,7 +841,11 @@ export default function TrialRunner({
                   type="button"
                   disabled={submitting || pendingGuard !== null}
                   onClick={() => handleChooseCardClick("A")}
-                  className="rounded-xl bg-blue-600 px-6 py-3.5 text-base font-bold text-white shadow-2xs hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                  className={`rounded-xl px-6 py-3.5 text-base font-bold transition-all duration-150 disabled:opacity-50 cursor-pointer ${
+                    favoredSliderCard === "B"
+                      ? "border border-blue-200 bg-blue-50/50 text-blue-700/75 hover:bg-blue-100/70 hover:text-blue-800"
+                      : "border border-blue-600 bg-blue-600 text-white shadow-xs ring-2 ring-blue-600/20 hover:bg-blue-700"
+                  }`}
                 >
                   {t.chooseABtn}
                 </button>
@@ -849,7 +853,11 @@ export default function TrialRunner({
                   type="button"
                   disabled={submitting || pendingGuard !== null}
                   onClick={() => handleChooseCardClick("B")}
-                  className="rounded-xl bg-red-600 px-6 py-3.5 text-base font-bold text-white shadow-2xs hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                  className={`rounded-xl px-6 py-3.5 text-base font-bold transition-all duration-150 disabled:opacity-50 cursor-pointer ${
+                    favoredSliderCard === "A"
+                      ? "border border-red-200 bg-red-50/50 text-red-700/75 hover:bg-red-100/70 hover:text-red-800"
+                      : "border border-red-600 bg-red-600 text-white shadow-xs ring-2 ring-red-600/20 hover:bg-red-700"
+                  }`}
                 >
                   {t.chooseBBtn}
                 </button>
