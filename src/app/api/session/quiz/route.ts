@@ -4,16 +4,31 @@ import { getParticipantById, updateParticipantProgress } from "@/lib/storage";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const participantId = String(body.participantId || "");
-    const quizAttempts = Number(body.quizAttempts || 0);
+    const participantId =
+      typeof body.participantId === "string" ? body.participantId.trim() : "";
+    const quizAttempts = Number(body.quizAttempts);
 
-    if (!participantId) {
-      return NextResponse.json({ error: "Missing participantId" }, { status: 400 });
+    if (
+      !participantId ||
+      !Number.isInteger(quizAttempts) ||
+      quizAttempts < 1 ||
+      quizAttempts > 100
+    ) {
+      return NextResponse.json(
+        { error: "Invalid participantId or quizAttempts" },
+        { status: 400 }
+      );
     }
 
     const participant = await getParticipantById(participantId);
     if (!participant) {
       return NextResponse.json({ error: "Participant not found" }, { status: 404 });
+    }
+    if (participant.completedAt) {
+      return NextResponse.json(
+        { error: "Session already completed" },
+        { status: 409 }
+      );
     }
 
     await updateParticipantProgress(participantId, { quizAttempts });

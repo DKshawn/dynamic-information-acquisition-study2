@@ -69,3 +69,4 @@ create index if not exists idx_trials_condition_id on public.trials (condition_i
 -- Lock down direct public/anon API access; Next.js server routes use service_role key
 alter table public.participants enable row level security;
 alter table public.trials enable row level security;
+revoke all on table public.participants, public.trials from anon, authenticated, public;

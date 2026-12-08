@@ -1,14 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorizeAdminRequest } from "@/lib/admin-auth";
 import { listAllExportData } from "@/lib/storage";
 
 function toCsvCell(val: unknown): string {
-  const s =
+  let s =
     val === null || val === undefined
       ? ""
       : typeof val === "object"
       ? JSON.stringify(val)
       : String(val);
-  if (s.includes(",") || s.includes('"') || s.includes("\n")) {
+
+  // Neutralize spreadsheet formula injection on string cells
+  if (typeof val === "string" && /^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+
+  if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;
@@ -16,14 +23,12 @@ function toCsvCell(val: unknown): string {
 
 export async function GET(req: NextRequest) {
   try {
-    const adminToken = process.env.ADMIN_TOKEN;
-    if (adminToken) {
-      const provided =
-        req.nextUrl.searchParams.get("token") ||
-        req.headers.get("authorization")?.replace("Bearer ", "");
-      if (provided !== adminToken) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      }
+    const auth = authorizeAdminRequest(req);
+    if (!auth.ok) {
+      return NextResponse.json(
+        { error: auth.error },
+        { status: auth.status, headers: { "Cache-Control": "no-store" } }
+      );
     }
 
     const format = req.nextUrl.searchParams.get("format") || "json";
@@ -74,6 +79,7 @@ export async function GET(req: NextRequest) {
           headers: {
             "Content-Type": "text/csv; charset=utf-8",
             "Content-Disposition": 'attachment; filename="participants.csv"',
+            "Cache-Control": "no-store",
           },
         });
       }
@@ -149,11 +155,14 @@ export async function GET(req: NextRequest) {
         headers: {
           "Content-Type": "text/csv; charset=utf-8",
           "Content-Disposition": 'attachment; filename="trials.csv"',
+          "Cache-Control": "no-store",
         },
       });
     }
 
-    return NextResponse.json(data);
+    return NextResponse.json(data, {
+      headers: { "Cache-Control": "no-store" },
+    });
   } catch (err) {
     console.error("Error in /api/export:", err);
     return NextResponse.json(

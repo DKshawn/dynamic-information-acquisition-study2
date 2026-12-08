@@ -154,58 +154,95 @@ export async function updateParticipantProgress(
   }
 }
 
+export class DuplicateTrialError extends Error {
+  constructor(message = "Trial has already been submitted.") {
+    super(message);
+    this.name = "DuplicateTrialError";
+  }
+}
+
+export async function getTrialForParticipant(
+  participantId: string,
+  isPractice: boolean,
+  trialIndex: number
+): Promise<SavedTrialRecord | null> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseAdmin();
+    const { data, error } = await sb
+      .from("trials")
+      .select("*")
+      .eq("participant_id", participantId)
+      .eq("is_practice", isPractice)
+      .eq("trial_index", trialIndex)
+      .maybeSingle();
+    if (error) throw new Error(`Supabase fetch trial failed: ${error.message}`);
+    return data ? mapTrialRow(data) : null;
+  }
+
+  const all = await readLocalJson<SavedTrialRecord[]>(LOCAL_TRIALS_FILE, []);
+  return (
+    all.find(
+      (t) =>
+        t.participantId === participantId &&
+        t.isPractice === isPractice &&
+        t.trialIndex === trialIndex
+    ) ?? null
+  );
+}
+
 export async function saveTrialRecord(record: SavedTrialRecord): Promise<void> {
   if (isSupabaseConfigured()) {
     const sb = getSupabaseAdmin();
-    const { error } = await sb.from("trials").upsert(
-      {
-        participant_id: record.participantId,
-        trial_index: record.trialIndex,
-        is_practice: record.isPractice,
-        condition_id: record.conditionId,
-        rep_set: record.repSet,
-        prior_strength: record.priorStrength,
-        favored_card: record.favoredCard,
-        prior_b: record.priorB,
-        signal_diagnosticity: record.signalDiagnosticity,
-        supply_mode: record.supplyMode,
-        refresh_interval_ms: record.refreshIntervalMs,
-        stake_level: record.stakeLevel,
-        stake_amount: record.stakeAmount,
-        cost_per_signal: record.costPerSignal,
-        true_state: record.trueState,
-        signals_generated: record.signalsGenerated,
-        signals_observed_count: record.signalsObservedCount,
-        signals_observed: record.signalsObserved,
-        slider_events: record.sliderEvents,
-        committed_revisions: record.committedRevisions,
-        final_report: record.finalReport,
-        stopping_time_ms: record.stoppingTimeMs,
-        chosen_card: record.chosenCard,
-        mismatch_guard_count: record.mismatchGuardCount,
-        mismatch_confirmed: record.mismatchConfirmed,
-        is_correct: record.isCorrect,
-        choice_net_payoff: record.choiceNetPayoff,
-        bayesian_final_b: record.bayesianFinalB,
-      },
-      { onConflict: "participant_id,is_practice,trial_index" }
-    );
-    if (error) throw new Error(`Supabase upsert trial failed: ${error.message}`);
+    const { error } = await sb.from("trials").insert({
+      participant_id: record.participantId,
+      trial_index: record.trialIndex,
+      is_practice: record.isPractice,
+      condition_id: record.conditionId,
+      rep_set: record.repSet,
+      prior_strength: record.priorStrength,
+      favored_card: record.favoredCard,
+      prior_b: record.priorB,
+      signal_diagnosticity: record.signalDiagnosticity,
+      supply_mode: record.supplyMode,
+      refresh_interval_ms: record.refreshIntervalMs,
+      stake_level: record.stakeLevel,
+      stake_amount: record.stakeAmount,
+      cost_per_signal: record.costPerSignal,
+      true_state: record.trueState,
+      signals_generated: record.signalsGenerated,
+      signals_observed_count: record.signalsObservedCount,
+      signals_observed: record.signalsObserved,
+      slider_events: record.sliderEvents,
+      committed_revisions: record.committedRevisions,
+      final_report: record.finalReport,
+      stopping_time_ms: record.stoppingTimeMs,
+      chosen_card: record.chosenCard,
+      mismatch_guard_count: record.mismatchGuardCount,
+      mismatch_confirmed: record.mismatchConfirmed,
+      is_correct: record.isCorrect,
+      choice_net_payoff: record.choiceNetPayoff,
+      bayesian_final_b: record.bayesianFinalB,
+    });
+    if (error) {
+      if (error.code === "23505") {
+        throw new DuplicateTrialError();
+      }
+      throw new Error(`Supabase insert trial failed: ${error.message}`);
+    }
     return;
   }
 
   const all = await readLocalJson<SavedTrialRecord[]>(LOCAL_TRIALS_FILE, []);
-  const existingIdx = all.findIndex(
+  const exists = all.some(
     (t) =>
       t.participantId === record.participantId &&
       t.isPractice === record.isPractice &&
       t.trialIndex === record.trialIndex
   );
-  if (existingIdx >= 0) {
-    all[existingIdx] = record;
-  } else {
-    all.push(record);
+  if (exists) {
+    throw new DuplicateTrialError();
   }
+  all.push(record);
   await writeLocalJson(LOCAL_TRIALS_FILE, all);
 }
 

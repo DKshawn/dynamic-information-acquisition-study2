@@ -1,7 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ParticipantRecord, SavedTrialRecord } from "@/types/experiment";
 
@@ -11,29 +10,22 @@ interface ExportPayload {
   trials: SavedTrialRecord[];
 }
 
-function AdminContent() {
-  const sp = useSearchParams();
-  const urlToken = sp.get("token") || "";
-
-  const [token, setToken] = useState<string>(urlToken);
-  const [tokenInput, setTokenInput] = useState<string>(urlToken);
+export default function AdminPage() {
+  const [tokenInput, setTokenInput] = useState<string>("");
   const [needsAuth, setNeedsAuth] = useState(false);
   const [data, setData] = useState<ExportPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loggingIn, setLoggingIn] = useState(false);
 
-  const loadData = useCallback(async (activeToken: string) => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const headers: HeadersInit = activeToken
-        ? { Authorization: `Bearer ${activeToken}` }
-        : {};
-      const res = await fetch("/api/export", { headers });
+      const res = await fetch("/api/export", { cache: "no-store" });
       if (res.status === 401) {
         setNeedsAuth(true);
         setData(null);
-        setError(activeToken ? "Invalid admin token." : null);
         return;
       }
       const json = await res.json();
@@ -48,26 +40,44 @@ function AdminContent() {
   }, []);
 
   useEffect(() => {
-    const initial =
-      urlToken || window.sessionStorage.getItem("dia_admin_token") || "";
-    if (initial) {
-      setToken(initial);
-      setTokenInput(initial);
-    }
-    loadData(initial);
-  }, [urlToken, loadData]);
+    loadData();
+  }, [loadData]);
 
-  const handleAuthSubmit = (e: React.FormEvent) => {
+  const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = tokenInput.trim();
-    setToken(cleaned);
-    if (cleaned) {
-      window.sessionStorage.setItem("dia_admin_token", cleaned);
+    if (!cleaned) {
+      setError("Please enter ADMIN_TOKEN.");
+      return;
     }
-    loadData(cleaned);
+    setLoggingIn(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: cleaned }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Invalid admin token.");
+        return;
+      }
+      setTokenInput("");
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Login failed.");
+    } finally {
+      setLoggingIn(false);
+    }
   };
 
-  const tokenQuery = token ? `&token=${encodeURIComponent(token)}` : "";
+  const handleSignOut = async () => {
+    await fetch("/api/admin/login", { method: "DELETE" });
+    setData(null);
+    setNeedsAuth(true);
+    setError(null);
+  };
 
   return (
     <main className="min-h-screen py-8 px-6 max-w-6xl mx-auto space-y-6">
@@ -99,23 +109,30 @@ function AdminContent() {
             <>
               <button
                 type="button"
-                onClick={() => loadData(token)}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                onClick={() => loadData()}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 Refresh
               </button>
               <a
-                href={`/api/export?format=csv&table=participants${tokenQuery}`}
+                href="/api/export?format=csv&table=participants"
                 className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
               >
                 Download participants.csv
               </a>
               <a
-                href={`/api/export?format=csv&table=trials${tokenQuery}`}
+                href="/api/export?format=csv&table=trials"
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
               >
                 Download trials.csv
               </a>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+              >
+                Sign Out
+              </button>
             </>
           )}
         </div>
@@ -143,9 +160,10 @@ function AdminContent() {
           {error && <p className="text-xs font-semibold text-red-600">{error}</p>}
           <button
             type="submit"
-            className="w-full rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800"
+            disabled={loggingIn}
+            className="w-full rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
           >
-            Unlock Inspector
+            {loggingIn ? "Verifying..." : "Unlock Inspector"}
           </button>
         </form>
       )}
@@ -312,19 +330,5 @@ function AdminContent() {
         </>
       )}
     </main>
-  );
-}
-
-export default function AdminPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">
-          Loading...
-        </div>
-      }
-    >
-      <AdminContent />
-    </Suspense>
   );
 }

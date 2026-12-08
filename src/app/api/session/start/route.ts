@@ -13,7 +13,7 @@ import {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const externalId = String(body.externalId || "").trim();
+    const externalId = String(body.externalId || "").trim().slice(0, 128);
     if (!externalId) {
       return NextResponse.json(
         { error: "Participant ID is required." },
@@ -26,12 +26,13 @@ export async function POST(req: NextRequest) {
       platformRaw === "prolific" || platformRaw === "lab" ? platformRaw : "direct";
     const language: ExperimentLanguage = body.language === "ja" ? "ja" : "en";
 
-    const studyId = body.studyId ? String(body.studyId) : null;
-    const sessionId = body.sessionId ? String(body.sessionId) : null;
+    const studyId = body.studyId ? String(body.studyId).slice(0, 128) : null;
+    const sessionId = body.sessionId ? String(body.sessionId).slice(0, 128) : null;
 
-    // Cross-randomize belief-elicitation incentive arm (50/50),
-    // with optional dev override for local testing via query/body ?arm=
-    const requestedArm = body.armOverride;
+    // Cross-randomize belief-elicitation incentive arm (50/50).
+    // armOverride is only honored outside production so live participants cannot self-select arms.
+    const requestedArm =
+      process.env.NODE_ENV !== "production" ? body.armOverride : undefined;
     const beliefIncentiveArm: BeliefIncentiveArm =
       requestedArm === "incentivized" || requestedArm === "no_incentive"
         ? requestedArm
