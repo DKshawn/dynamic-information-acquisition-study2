@@ -2,7 +2,6 @@
 
 import React, { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import Link from "next/link";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
 import { formatMoney, Lang, TRANSLATIONS } from "@/lib/i18n";
 import {
@@ -15,7 +14,13 @@ import InstructionWalkthrough from "@/components/InstructionWalkthrough";
 import TrialRunner from "@/components/TrialRunner";
 import CompletionSummary from "@/components/CompletionSummary";
 
-type Phase = "welcome" | "instructions" | "practice" | "main" | "complete";
+type Phase =
+  | "welcome"
+  | "instructions"
+  | "practice"
+  | "practice_done"
+  | "main"
+  | "complete";
 
 function ExperimentContent() {
   const searchParams = useSearchParams();
@@ -139,7 +144,7 @@ function ExperimentContent() {
         setCurrentIdx((i) => i + 1);
       } else {
         setCurrentIdx(0);
-        setPhase("main");
+        setPhase("practice_done");
       }
       return;
     }
@@ -179,14 +184,6 @@ function ExperimentContent() {
             <span className="rounded bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">
               {t.localPreviewBadge}
             </span>
-          )}
-          {detectedPlatform !== "prolific" && (
-            <Link
-              href="/admin"
-              className="font-semibold text-slate-600 underline hover:text-slate-900"
-            >
-              {t.dataInspectorLink}
-            </Link>
           )}
           {/* Top-right Language Switcher */}
           <div
@@ -306,6 +303,46 @@ function ExperimentContent() {
           totalInBlock={practiceTrials.length}
           onTrialFinished={handleTrialFinished}
         />
+      )}
+
+      {phase === "practice_done" && (
+        <div className="mx-auto max-w-xl rounded-2xl border border-slate-200 bg-white p-8 shadow-sm space-y-6">
+          <div className="space-y-2 text-center border-b border-slate-100 pb-5">
+            <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold uppercase tracking-wider text-emerald-800">
+              {t.practiceTransition.badge}
+            </span>
+            <h2 className="text-2xl font-extrabold text-slate-900">
+              {t.practiceTransition.title}
+            </h2>
+          </div>
+
+          <div className="space-y-3 text-sm leading-relaxed text-slate-700">
+            <p>{t.practiceTransition.body1(mainTrials.length)}</p>
+            <p>{t.practiceTransition.body2}</p>
+          </div>
+
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-2 text-sm text-emerald-950">
+            <div className="flex items-start gap-2">
+              <span className="font-extrabold text-emerald-700">✓</span>
+              <span>{t.practiceTransition.bullet1}</span>
+            </div>
+            <div className="flex items-start gap-2">
+              <span className="font-extrabold text-emerald-700">✓</span>
+              <span>{t.practiceTransition.bullet2}</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCurrentIdx(0);
+              setPhase("main");
+            }}
+            className="w-full rounded-xl bg-slate-900 px-6 py-3.5 text-base font-bold text-white hover:bg-slate-800 cursor-pointer"
+          >
+            {t.practiceTransition.startMainBtn}
+          </button>
+        </div>
       )}
 
       {phase === "main" && mainTrials[currentIdx] && !completing && (

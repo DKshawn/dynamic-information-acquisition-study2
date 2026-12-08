@@ -20,47 +20,86 @@ export default function InstructionWalkthrough({
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [showFormula, setShowFormula] = useState(false);
   const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [submittedAnswers, setSubmittedAnswers] = useState<Record<
+    string,
+    number
+  > | null>(null);
   const [attempts, setAttempts] = useState(0);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [missingWarning, setMissingWarning] = useState(false);
+  const [lastWrongCount, setLastWrongCount] = useState<number>(0);
   const [submitting, setSubmitting] = useState(false);
 
   const activeQuestions = [
-    { id: "q1", q: t.questions.q1.q, opts: t.questions.q1.opts, correctIndex: 1 },
-    { id: "q2", q: t.questions.q2.q, opts: t.questions.q2.opts, correctIndex: 2 },
-    { id: "q3", q: t.questions.q3.q, opts: t.questions.q3.opts, correctIndex: 0 },
-    { id: "q4", q: t.questions.q4.q, opts: t.questions.q4.opts, correctIndex: 1 },
+    {
+      id: "q1",
+      q: t.questions.q1.q,
+      opts: t.questions.q1.opts,
+      explanation: t.questions.q1.explanation,
+      correctIndex: 1,
+    },
+    {
+      id: "q2",
+      q: t.questions.q2.q,
+      opts: t.questions.q2.opts,
+      explanation: t.questions.q2.explanation,
+      correctIndex: 2,
+    },
+    {
+      id: "q3",
+      q: t.questions.q3.q,
+      opts: t.questions.q3.opts,
+      explanation: t.questions.q3.explanation,
+      correctIndex: 0,
+    },
+    {
+      id: "q4",
+      q: t.questions.q4.q,
+      opts: t.questions.q4.opts,
+      explanation: t.questions.q4.explanation,
+      correctIndex: 1,
+    },
     beliefIncentiveArm === "incentivized"
       ? {
           id: "q5_inc",
           q: t.questions.q5_inc.q,
           opts: t.questions.q5_inc.opts,
+          explanation: t.questions.q5_inc.explanation,
           correctIndex: 2,
         }
       : {
           id: "q5_noinc",
           q: t.questions.q5_noinc.q,
           opts: t.questions.q5_noinc.opts,
+          explanation: t.questions.q5_noinc.explanation,
           correctIndex: 0,
         },
   ];
 
   const handleQuizSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const nextAttempts = attempts + 1;
-    setAttempts(nextAttempts);
 
     for (const q of activeQuestions) {
       if (answers[q.id] === undefined) {
-        setErrorMsg(t.quizMissingError);
-        return;
-      }
-      if (answers[q.id] !== q.correctIndex) {
-        setErrorMsg(t.quizWrongError(nextAttempts));
+        setMissingWarning(true);
         return;
       }
     }
 
-    setErrorMsg(null);
+    setMissingWarning(false);
+    const nextAttempts = attempts + 1;
+    setAttempts(nextAttempts);
+    setSubmittedAnswers({ ...answers });
+
+    const wrongCount = activeQuestions.filter(
+      (q) => answers[q.id] !== q.correctIndex
+    ).length;
+
+    if (wrongCount > 0) {
+      setLastWrongCount(wrongCount);
+      return;
+    }
+
+    setLastWrongCount(0);
     setSubmitting(true);
     try {
       await onComplete(nextAttempts);
@@ -105,7 +144,7 @@ export default function InstructionWalkthrough({
             )}
           </p>
 
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 shadow-xs">
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 shadow-2xs">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={t.images.auto}
@@ -114,15 +153,51 @@ export default function InstructionWalkthrough({
             />
           </div>
 
+          {/* ① ② ③ ④ Visual Legend Matching Screen Sections */}
           <div className="grid gap-3 md:grid-cols-2">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+            <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3.5 space-y-1">
+              <h3 className="text-xs font-extrabold text-blue-950">
+                {t.callouts.c1Title}
+              </h3>
+              <p className="text-xs leading-relaxed text-slate-700">
+                {t.callouts.c1Body}
+              </p>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-1">
+              <h3 className="text-xs font-extrabold text-emerald-950">
+                {t.callouts.c2Title}
+              </h3>
+              <p className="text-xs leading-relaxed text-slate-700">
+                {t.callouts.c2Body}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-1">
+              <h3 className="text-xs font-extrabold text-slate-900">
+                {t.callouts.c3Title}
+              </h3>
+              <p className="text-xs leading-relaxed text-slate-700">
+                {t.callouts.c3Body}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-1">
+              <h3 className="text-xs font-extrabold text-slate-900">
+                {t.callouts.c4Title}
+              </h3>
+              <p className="text-xs leading-relaxed text-slate-700">
+                {t.callouts.c4Body}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2 pt-1">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1.5">
               <h3 className="font-bold text-slate-900">{t.step1Card1Title}</h3>
               <p className="text-xs leading-relaxed text-slate-600">
                 {t.step1Card1Body(EXPERIMENT_CONFIG.maxSignalsPerTrial)}
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1.5">
               <h3 className="font-bold text-slate-900">{t.step1Card2Title}</h3>
               <p className="text-xs leading-relaxed text-slate-600">
                 {t.step1Card2Body}
@@ -134,7 +209,7 @@ export default function InstructionWalkthrough({
             <button
               type="button"
               onClick={() => setStep(2)}
-              className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+              className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
             >
               {t.nextToStep2}
             </button>
@@ -155,6 +230,9 @@ export default function InstructionWalkthrough({
               <li>{t.step2ModeSlow}</li>
               <li>{t.step2ModeSelfPaced}</li>
             </ul>
+            <p className="pt-1 text-xs font-medium text-slate-600">
+              {t.step2ReadyNote}
+            </p>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
@@ -196,14 +274,14 @@ export default function InstructionWalkthrough({
             <button
               type="button"
               onClick={() => setStep(1)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               {t.backBtn}
             </button>
             <button
               type="button"
               onClick={() => setStep(3)}
-              className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+              className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
             >
               {t.nextToStep3}
             </button>
@@ -221,13 +299,19 @@ export default function InstructionWalkthrough({
             </p>
           </div>
 
-          <div className="rounded-xl bg-slate-50 p-4 border border-slate-200 space-y-2.5">
+          <div className="rounded-xl bg-slate-50 p-4 border border-slate-200 space-y-3">
             <h3 className="font-semibold text-slate-900">{t.step3Pay2Title}</h3>
             <p className="text-xs leading-relaxed">
-              {t.step3Pay2Intro(
+              {t.step3Pay2PlainIntro(
                 formatMoney(EXPERIMENT_CONFIG.choiceTrialBudget, lang)
               )}
             </p>
+
+            {/* Reassurance Banner: No Mental Math Required */}
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-950">
+              ✓ {t.step3NoMathBanner}
+            </div>
+
             <div className="grid gap-3 md:grid-cols-2 text-xs">
               <div className="rounded-lg bg-white p-3 border border-slate-200">
                 <p className="font-bold text-sky-900">
@@ -261,7 +345,7 @@ export default function InstructionWalkthrough({
             </div>
           </div>
 
-          <div className="rounded-xl bg-amber-50 p-4 border border-amber-200 space-y-2 text-amber-950">
+          <div className="rounded-xl bg-amber-50 p-4 border border-amber-200 space-y-2.5 text-amber-950">
             <h3 className="font-semibold">{t.step3BeliefTitle}</h3>
             {beliefIncentiveArm === "incentivized" ? (
               <>
@@ -270,15 +354,18 @@ export default function InstructionWalkthrough({
                     formatMoney(EXPERIMENT_CONFIG.beliefBonusAmount, lang)
                   )}
                 </p>
+                <div className="rounded-lg border border-amber-300 bg-white/80 px-3.5 py-2.5 text-xs font-medium text-amber-950">
+                  ★ {t.step3BeliefIntuitionNote}
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowFormula((v) => !v)}
-                  className="text-xs font-semibold underline text-amber-900"
+                  className="text-xs font-semibold underline text-amber-900 cursor-pointer"
                 >
                   {showFormula ? t.hideFormula : t.showFormula}
                 </button>
                 {showFormula && (
-                  <p className="mt-1 rounded bg-white/80 p-2 text-xs font-mono text-slate-700">
+                  <p className="mt-1 rounded bg-white/90 p-2 text-xs font-mono text-slate-700">
                     {t.formulaText}
                   </p>
                 )}
@@ -296,14 +383,14 @@ export default function InstructionWalkthrough({
             <button
               type="button"
               onClick={() => setStep(2)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               {t.backBtn}
             </button>
             <button
               type="button"
               onClick={() => setStep(4)}
-              className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+              className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
             >
               {t.nextToStep4}
             </button>
@@ -311,40 +398,87 @@ export default function InstructionWalkthrough({
         </div>
       )}
 
-      {/* STEP 4 */}
+      {/* STEP 4: Guided Comprehension Check */}
       {step === 4 && (
         <form onSubmit={handleQuizSubmit} className="space-y-5">
-          {activeQuestions.map((q) => (
-            <div
-              key={q.id}
-              className="rounded-xl border border-slate-200 bg-slate-50 p-4"
-            >
-              <p className="mb-3 text-sm font-semibold text-slate-900">{q.q}</p>
-              <div className="space-y-2">
-                {q.opts.map((opt, idx) => (
-                  <label
-                    key={idx}
-                    className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-transparent bg-white p-2.5 text-sm text-slate-700 hover:border-slate-300"
-                  >
-                    <input
-                      type="radio"
-                      name={q.id}
-                      checked={answers[q.id] === idx}
-                      onChange={() =>
-                        setAnswers((prev) => ({ ...prev, [q.id]: idx }))
-                      }
-                      className="mt-1"
-                    />
-                    <span>{opt}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          ))}
+          {activeQuestions.map((q) => {
+            const hasSubmitted =
+              submittedAnswers !== null && submittedAnswers[q.id] !== undefined;
+            const wasCorrect =
+              hasSubmitted && submittedAnswers[q.id] === q.correctIndex;
+            const wasWrong =
+              hasSubmitted && submittedAnswers[q.id] !== q.correctIndex;
+            const changedSinceWrong =
+              wasWrong && answers[q.id] !== submittedAnswers[q.id];
 
-          {errorMsg && (
+            const cardBorderClass = wasCorrect
+              ? "border-emerald-300 bg-emerald-50/40"
+              : wasWrong
+              ? changedSinceWrong
+                ? "border-amber-300 bg-amber-50/30"
+                : "border-red-300 bg-red-50/40"
+              : "border-slate-200 bg-slate-50";
+
+            return (
+              <div
+                key={q.id}
+                className={`rounded-xl border p-4 transition-colors ${cardBorderClass}`}
+              >
+                <div className="mb-3 flex items-start justify-between gap-3">
+                  <p className="text-sm font-semibold text-slate-900">{q.q}</p>
+                  {wasCorrect && (
+                    <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
+                      {t.quizCorrectBadge}
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  {q.opts.map((opt, idx) => (
+                    <label
+                      key={idx}
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border bg-white p-2.5 text-sm text-slate-700 hover:border-slate-300 ${
+                        answers[q.id] === idx
+                          ? "border-slate-900 ring-1 ring-slate-900/10"
+                          : "border-transparent"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name={q.id}
+                        checked={answers[q.id] === idx}
+                        onChange={() => {
+                          setMissingWarning(false);
+                          setAnswers((prev) => ({ ...prev, [q.id]: idx }));
+                        }}
+                        className="mt-1"
+                      />
+                      <span>{opt}</span>
+                    </label>
+                  ))}
+                </div>
+
+                {wasWrong && (
+                  <div className="mt-3 rounded-lg border border-red-200 bg-white px-3.5 py-2.5 text-xs leading-relaxed text-red-900">
+                    <strong className="font-bold">
+                      {t.quizIncorrectBadge}
+                    </strong>{" "}
+                    {q.explanation}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {missingWarning && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
+              {t.quizMissingError}
+            </div>
+          )}
+
+          {!missingWarning && lastWrongCount > 0 && attempts > 0 && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
-              {errorMsg}
+              {t.quizWrongError(lastWrongCount, attempts)}
             </div>
           )}
 
@@ -352,14 +486,14 @@ export default function InstructionWalkthrough({
             <button
               type="button"
               onClick={() => setStep(3)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               {t.reviewPayoffsBtn}
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-lg bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              className="rounded-lg bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
             >
               {submitting ? t.startingPracticeBtn : t.submitQuizBtn}
             </button>
