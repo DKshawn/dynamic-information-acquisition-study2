@@ -774,7 +774,7 @@ export default function TrialRunner({
                   </div>
                 </div>
 
-                <div className="px-1 pt-2 pb-1">
+                <div className="px-1 pt-0.5 pb-1">
                   <input
                     type="range"
                     min={0}
@@ -798,12 +798,12 @@ export default function TrialRunner({
                     className="belief-slider block"
                   />
 
-                  {/* Prior Reference Marker Aligned Pixel-Perfectly with Range Thumb Center */}
-                  <div className="relative h-6 mt-1">
+                  {/* Prior Reference Marker Aligned Pixel-Perfectly with 38px Range Thumb Center */}
+                  <div className="relative h-6 mt-0.5">
                     <div
                       className="absolute top-0 -translate-x-1/2"
                       style={{
-                        left: `calc(13px + (100% - 26px) * ${trial.priorB})`,
+                        left: `calc(19px + (100% - 38px) * ${trial.priorB})`,
                       }}
                     >
                       <span
