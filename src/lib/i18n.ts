@@ -758,7 +758,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       cardBChance: "カードBの勝率予想",
       leaningA: "← カードA寄り",
       leaningB: "カードB寄り →",
-      evenSplit: "50% / 50% 五分",
+      evenSplit: "50% / 50%",
       tick100A: "100% カードA",
       tick75A: "75% A",
       tick50: "50 / 50",
