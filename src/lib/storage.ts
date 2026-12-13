@@ -1,15 +1,19 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { randomUUID } from "node:crypto";
 import fs from "fs/promises";
 import path from "path";
 import {
   ParticipantRecord,
   PayoutSummary,
+  RecordedTrialEvent,
   SavedTrialRecord,
+  TrialEventBatch,
 } from "@/types/experiment";
 
 const LOCAL_DATA_DIR = path.join(process.cwd(), ".local-data");
 const LOCAL_PARTICIPANTS_FILE = path.join(LOCAL_DATA_DIR, "participants.json");
 const LOCAL_TRIALS_FILE = path.join(LOCAL_DATA_DIR, "trials.json");
+const LOCAL_TRIAL_EVENTS_DIR = path.join(LOCAL_DATA_DIR, "trial-events");
 
 export function isSupabaseConfigured(): boolean {
   return Boolean(
@@ -195,6 +199,7 @@ export async function saveTrialRecord(record: SavedTrialRecord): Promise<void> {
     const sb = getSupabaseAdmin();
     const { error } = await sb.from("trials").insert({
       participant_id: record.participantId,
+      attempt_id: record.attemptId ?? null,
       trial_index: record.trialIndex,
       is_practice: record.isPractice,
       condition_id: record.conditionId,
@@ -267,6 +272,107 @@ export async function getTrialsForParticipant(
     .sort((a, b) => Number(b.isPractice) - Number(a.isPractice) || a.trialIndex - b.trialIndex);
 }
 
+export async function saveTrialEvents({ events, ...attempt }: TrialEventBatch): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const { error } = await getSupabaseAdmin().from("trial_events").upsert(
+      events.map((event) => ({
+        participant_id: attempt.participantId,
+        trial_index: attempt.trialIndex,
+        is_practice: attempt.isPractice,
+        attempt_id: attempt.attemptId,
+        sequence: event.sequence,
+        event_type: event.eventType,
+        elapsed_time_ms: event.elapsedTimeMs,
+        active_time_ms: event.activeTimeMs,
+        signal_step: event.signalStep,
+        card: event.card ?? null,
+        page_persisted: event.pagePersisted ?? null,
+      })),
+      {
+        onConflict: "participant_id,is_practice,trial_index,attempt_id,sequence",
+        ignoreDuplicates: true,
+      }
+    );
+    if (error) throw new Error(`Supabase save trial events failed: ${error.message}`);
+    return;
+  }
+
+  await ensureLocalDir();
+  await fs.mkdir(LOCAL_TRIAL_EVENTS_DIR, { recursive: true });
+  const receivedAt = new Date().toISOString();
+  const block = attempt.isPractice ? "p" : "m";
+  const prefix = `${attempt.participantId}-${block}${attempt.trialIndex}-${attempt.attemptId}`;
+  await Promise.all(events.map(async (event) => {
+    const file = path.join(LOCAL_TRIAL_EVENTS_DIR, `${prefix}-${event.sequence}.json`);
+    const temporary = path.join(LOCAL_TRIAL_EVENTS_DIR, `${randomUUID()}.tmp`);
+    const record: RecordedTrialEvent = { ...attempt, ...event, receivedAt };
+    try {
+      await fs.writeFile(temporary, JSON.stringify(record), { flag: "wx" });
+      // Publish a complete event without overwriting an earlier copy on retry.
+      await fs.link(temporary, file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    } finally {
+      await fs.rm(temporary, { force: true });
+    }
+  }));
+}
+
+export async function listTrialEvents(limit?: number): Promise<RecordedTrialEvent[]> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseAdmin();
+    const events: RecordedTrialEvent[] = [];
+    let beforeId: number | undefined;
+    while (limit === undefined || events.length < limit) {
+      const size = limit === undefined ? 500 : Math.min(500, limit - events.length);
+      let query = sb.from("trial_events").select("*").order("id", { ascending: false }).limit(size);
+      if (beforeId !== undefined) query = query.lt("id", beforeId);
+      const { data, error } = await query;
+      if (error) throw new Error(`Supabase list trial events failed: ${error.message}`);
+      if (!data?.length) break;
+      for (const row of data) {
+        events.push({
+          participantId: row.participant_id,
+          trialIndex: row.trial_index,
+          isPractice: row.is_practice,
+          attemptId: row.attempt_id,
+          sequence: row.sequence,
+          eventType: row.event_type,
+          elapsedTimeMs: row.elapsed_time_ms,
+          activeTimeMs: row.active_time_ms,
+          signalStep: row.signal_step,
+          card: row.card ?? undefined,
+          pagePersisted: row.page_persisted ?? undefined,
+          receivedAt: row.received_at,
+        });
+      }
+      beforeId = data[data.length - 1].id;
+    }
+    return events;
+  }
+
+  let files: string[];
+  try {
+    files = await fs.readdir(LOCAL_TRIAL_EVENTS_DIR);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  // Bound concurrent reads even when many local sessions have accumulated.
+  const eventFiles = files.filter((file) => file.endsWith(".json"));
+  const events: RecordedTrialEvent[] = [];
+  for (let index = 0; index < eventFiles.length; index += 100) {
+    const page = await Promise.all(eventFiles.slice(index, index + 100).map(async (file) => {
+      const json = await fs.readFile(path.join(LOCAL_TRIAL_EVENTS_DIR, file), "utf-8");
+      return JSON.parse(json) as RecordedTrialEvent;
+    }));
+    events.push(...page);
+  }
+  return events
+    .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt) || b.sequence - a.sequence)
+    .slice(0, limit ?? events.length);
+}
+
 export async function listAllExportData(): Promise<{
   storageMode: "supabase" | "local_preview";
   participants: ParticipantRecord[];
@@ -325,6 +431,7 @@ function mapTrialRow(row: any): SavedTrialRecord {
   return {
     id: row.id,
     participantId: row.participant_id,
+    attemptId: row.attempt_id ?? null,
     trialIndex: row.trial_index,
     isPractice: row.is_practice,
     conditionId: row.condition_id,

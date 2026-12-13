@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeAdminRequest } from "@/lib/admin-auth";
-import { listAllExportData } from "@/lib/storage";
+import { listAllExportData, listTrialEvents } from "@/lib/storage";
 
 function toCsvCell(val: unknown): string {
   let s =
@@ -33,6 +33,36 @@ export async function GET(req: NextRequest) {
 
     const format = req.nextUrl.searchParams.get("format") || "json";
     const table = req.nextUrl.searchParams.get("table") || "trials";
+
+    if (table === "trial_events") {
+      const requestedLimit = req.nextUrl.searchParams.get("limit");
+      const limit = requestedLimit === null ? undefined : Number(requestedLimit);
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 500)) {
+        return NextResponse.json({ error: "Invalid event limit" }, { status: 400 });
+      }
+      const events = await listTrialEvents(limit);
+      if (format !== "csv") {
+        return NextResponse.json({ events }, { headers: { "Cache-Control": "no-store" } });
+      }
+
+      const headers = [
+        "participant_id", "trial_index", "is_practice", "attempt_id", "sequence",
+        "event_type", "elapsed_time_ms", "active_time_ms", "signal_step",
+        "card", "page_persisted", "received_at",
+      ];
+      const rows = events.map((event) => [
+        event.participantId, event.trialIndex, event.isPractice, event.attemptId,
+        event.sequence, event.eventType, event.elapsedTimeMs, event.activeTimeMs,
+        event.signalStep, event.card, event.pagePersisted, event.receivedAt,
+      ].map(toCsvCell).join(","));
+      return new NextResponse([headers.join(","), ...rows].join("\n"), {
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="trial_events.csv"',
+          "Cache-Control": "no-store",
+        },
+      });
+    }
 
     const data = await listAllExportData();
 
@@ -86,6 +116,7 @@ export async function GET(req: NextRequest) {
 
       const headers = [
         "participant_id",
+        "attempt_id",
         "trial_index",
         "is_practice",
         "condition_id",
@@ -118,6 +149,7 @@ export async function GET(req: NextRequest) {
       const rows = data.trials.map((t) =>
         [
           t.participantId,
+          t.attemptId,
           t.trialIndex,
           t.isPractice,
           t.conditionId,

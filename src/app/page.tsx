@@ -30,6 +30,8 @@ function ExperimentContent() {
   const sessionId = searchParams.get("SESSION_ID");
   const armOverride = searchParams.get("arm");
   const urlLang = searchParams.get("lang");
+  // The local guide preview never opens a participant session or submits a quiz.
+  const previewGuide = process.env.NODE_ENV === "development" && searchParams.get("preview") === "guide";
 
   const detectedPlatform: PlatformSource = prolificPid
     ? "prolific"
@@ -38,7 +40,7 @@ function ExperimentContent() {
     : "direct";
 
   const [lang, setLang] = useState<Lang>(urlLang === "ja" ? "ja" : "en");
-  const [phase, setPhase] = useState<Phase>("welcome");
+  const [phase, setPhase] = useState<Phase>(previewGuide ? "instructions" : "welcome");
   const [externalId, setExternalId] = useState<string>(
     prolificPid || urlPid || ""
   );
@@ -59,6 +61,10 @@ function ExperimentContent() {
   const [completing, setCompleting] = useState(false);
 
   useEffect(() => {
+    if (previewGuide) {
+      setLang(urlLang === "ja" ? "ja" : "en");
+      return;
+    }
     if (urlLang === "ja" || urlLang === "en") {
       setLang(urlLang);
       window.localStorage.setItem("dia_lang", urlLang);
@@ -68,7 +74,7 @@ function ExperimentContent() {
         setLang(saved);
       }
     }
-  }, [urlLang]);
+  }, [urlLang, previewGuide]);
 
   useEffect(() => {
     if (prolificPid) setExternalId(prolificPid);
@@ -77,7 +83,7 @@ function ExperimentContent() {
 
   const handleLangChange = (nextLang: Lang) => {
     setLang(nextLang);
-    window.localStorage.setItem("dia_lang", nextLang);
+    if (!previewGuide) window.localStorage.setItem("dia_lang", nextLang);
   };
 
   const t = TRANSLATIONS[lang];
@@ -175,11 +181,15 @@ function ExperimentContent() {
     }
   };
 
+  const inRound = phase === "practice" || phase === "main";
+
   return (
-    <main className="min-h-screen py-8 px-4">
+    <main lang={lang} className={inRound ? "min-h-screen trial-page" :
+      phase === "instructions" ? "min-h-screen px-4 py-2 [&>div:first-child]:mb-2" : "min-h-screen py-8 px-4"}>
       <div className="mx-auto max-w-4xl mb-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
         <span className="font-medium text-slate-600">{t.studyTitle}</span>
         <div className="flex items-center gap-3">
+          {previewGuide && <span className="font-semibold text-indigo-800">{t.instructions.preview}</span>}
           {storageMode === "local_preview" && (
             <span className="rounded bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">
               {t.localPreviewBadge}
@@ -289,8 +299,12 @@ function ExperimentContent() {
       {phase === "instructions" && (
         <InstructionWalkthrough
           lang={lang}
-          beliefIncentiveArm={beliefIncentiveArm}
-          onComplete={handleQuizComplete}
+          practiceCount={previewGuide ? EXPERIMENT_CONFIG.practiceTrialsCount : practiceTrials.length}
+          mainCount={previewGuide ? 12 * EXPERIMENT_CONFIG.conditionMatchedReps : mainTrials.length}
+          beliefIncentiveArm={previewGuide
+            ? armOverride === "no_incentive" ? "no_incentive" : "incentivized"
+            : beliefIncentiveArm}
+          onComplete={previewGuide ? undefined : handleQuizComplete}
         />
       )}
 

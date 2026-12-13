@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ParticipantRecord, SavedTrialRecord } from "@/types/experiment";
+import { ParticipantRecord, RecordedTrialEvent, SavedTrialRecord } from "@/types/experiment";
 
 interface ExportPayload {
   storageMode: "supabase" | "local_preview";
@@ -14,6 +14,8 @@ export default function AdminPage() {
   const [tokenInput, setTokenInput] = useState<string>("");
   const [needsAuth, setNeedsAuth] = useState(false);
   const [data, setData] = useState<ExportPayload | null>(null);
+  const [trialEvents, setTrialEvents] = useState<RecordedTrialEvent[]>([]);
+  const [eventError, setEventError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loggingIn, setLoggingIn] = useState(false);
@@ -21,6 +23,7 @@ export default function AdminPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setEventError(null);
     try {
       const res = await fetch("/api/export", { cache: "no-store" });
       if (res.status === 401) {
@@ -32,6 +35,16 @@ export default function AdminPage() {
       if (!res.ok) throw new Error(json.error || "Failed to load data");
       setNeedsAuth(false);
       setData(json);
+
+      try {
+        const eventRes = await fetch("/api/export?table=trial_events&limit=30", { cache: "no-store" });
+        const eventData = await eventRes.json();
+        if (!eventRes.ok) throw new Error(eventData.error || "Error loading trial events");
+        setTrialEvents(eventData.events);
+      } catch (err) {
+        setTrialEvents([]);
+        setEventError(err instanceof Error ? err.message : "Error loading trial events");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error loading data");
     } finally {
@@ -75,9 +88,14 @@ export default function AdminPage() {
   const handleSignOut = async () => {
     await fetch("/api/admin/login", { method: "DELETE" });
     setData(null);
+    setTrialEvents([]);
     setNeedsAuth(true);
     setError(null);
   };
+
+  const externalIds = new Map(data?.participants.map((participant) => (
+    [participant.id, participant.externalId]
+  )));
 
   return (
     <main className="min-h-screen py-8 px-6 max-w-6xl mx-auto space-y-6">
@@ -205,6 +223,56 @@ export default function AdminPage() {
               </p>
             </div>
           </div>
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-slate-900">Recent Trial Events</h2>
+              <a
+                href="/api/export?format=csv&table=trial_events"
+                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+              >
+                Download trial_events.csv
+              </a>
+            </div>
+            {eventError ? (
+              <p className="text-sm text-red-700">{eventError}</p>
+            ) : trialEvents.length === 0 ? (
+              <p className="text-sm text-slate-500">No trial events recorded yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 text-slate-500 uppercase">
+                    <tr>
+                      <th className="py-2 pr-3">Participant</th>
+                      <th className="py-2 pr-3">Round</th>
+                      <th className="py-2 pr-3">Event #</th>
+                      <th className="py-2 pr-3">Event</th>
+                      <th className="py-2 pr-3">Card</th>
+                      <th className="py-2 pr-3">Signal Step</th>
+                      <th className="py-2 pr-3">Elapsed (ms)</th>
+                      <th className="py-2 pr-3">Active (ms)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {trialEvents.map((event) => (
+                      <tr key={`${event.participantId}-${event.isPractice}-${event.trialIndex}-${event.attemptId}-${event.sequence}`}>
+                        <td className="py-2 pr-3 font-mono">
+                          {externalIds.get(event.participantId) ?? event.participantId.slice(0, 8)}
+                        </td>
+                        <td className="py-2 pr-3">{event.isPractice ? "P" : "M"}{event.trialIndex}</td>
+                        <td className="py-2 pr-3">{event.sequence}</td>
+                        <td className="py-2 pr-3 font-mono">{event.eventType}</td>
+                        <td className="py-2 pr-3">{event.card ?? "—"}</td>
+                        <td className="py-2 pr-3">{event.signalStep}</td>
+                        <td className="py-2 pr-3">{event.elapsedTimeMs}</td>
+                        <td className="py-2 pr-3">{event.activeTimeMs}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
             <h2 className="text-base font-bold text-slate-900">

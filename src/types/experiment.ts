@@ -45,8 +45,49 @@ export interface CommittedRevision {
   signalStep: number;
 }
 
+export const TRIAL_EVENT_TYPES = [
+  "trial_start",
+  "choice_click",
+  "pause_start",
+  "pause_end",
+  "guard_confirm",
+  "guard_return",
+  "visibility_hidden",
+  "visibility_visible",
+  "window_blur",
+  "window_focus",
+  "page_hide",
+  "save_failed",
+  "trial_saved",
+] as const;
+
+export type TrialEventType = (typeof TRIAL_EVENT_TYPES)[number];
+
+export interface TrialEvent {
+  sequence: number;
+  eventType: TrialEventType;
+  elapsedTimeMs: number;
+  activeTimeMs: number;
+  signalStep: number;
+  card?: CardOption;
+  pagePersisted?: boolean;
+}
+
+export interface TrialEventBatch {
+  participantId: string;
+  trialIndex: number;
+  isPractice: boolean;
+  attemptId: string;
+  events: TrialEvent[];
+}
+
+export interface RecordedTrialEvent extends TrialEvent, Omit<TrialEventBatch, "events"> {
+  receivedAt: string;
+}
+
 export interface TrialSubmissionPayload {
   participantId: string;
+  attemptId?: string;
   trialIndex: number;
   isPractice: boolean;
   signalsObserved: ObservedSignalEvent[];
@@ -62,6 +103,7 @@ export interface TrialSubmissionPayload {
 export interface SavedTrialRecord {
   id?: string;
   participantId: string;
+  attemptId?: string | null;
   trialIndex: number;
   isPractice: boolean;
   conditionId: string;

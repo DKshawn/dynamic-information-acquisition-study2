@@ -21,11 +21,11 @@ npm install
 npm run dev
 ```
 - Study entry: `http://localhost:3000`
-- Local Data Inspector & CSV export: `http://localhost:3000/admin`
+- Local Data Inspector & CSV export: `http://localhost:3000/admin`. Set `ADMIN_TOKEN` to unlock the inspector, then use **Recent Trial Events** or download `trial_events.csv` for the event log.
 - Test specific arm locally: `http://localhost:3000/?arm=incentivized` or `?arm=no_incentive`
 
 ## Connecting Supabase (Before Vercel Deployment)
-1. Create a Supabase project and run `supabase/schema.sql` in the SQL Editor.
+1. Create a Supabase project and run `supabase/schema.sql` in the SQL Editor. Run the updated schema on an existing project before deploying the trial event logger.
 2. Copy `.env.example` to `.env.local` and fill:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY`

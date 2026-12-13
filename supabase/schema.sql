@@ -63,10 +63,37 @@ create table if not exists public.trials (
   unique (participant_id, is_practice, trial_index)
 );
 
+-- Existing deployments can run this schema again to add event tracking.
+alter table public.trials add column if not exists attempt_id uuid;
+
+-- Lifecycle events are saved even when the trial itself is never submitted.
+create table if not exists public.trial_events (
+  id bigint generated always as identity primary key,
+  participant_id uuid not null references public.participants(id) on delete cascade,
+  is_practice boolean not null,
+  trial_index integer not null check (trial_index > 0),
+  attempt_id uuid not null,
+  sequence integer not null check (sequence > 0),
+  event_type text not null check (event_type in (
+    'trial_start', 'choice_click', 'pause_start', 'pause_end',
+    'guard_confirm', 'guard_return', 'visibility_hidden', 'visibility_visible',
+    'window_blur', 'window_focus', 'page_hide', 'save_failed', 'trial_saved'
+  )),
+  elapsed_time_ms integer not null check (elapsed_time_ms >= 0),
+  active_time_ms integer not null check (active_time_ms between 0 and elapsed_time_ms),
+  signal_step integer not null check (signal_step >= 0),
+  card text check (card in ('A', 'B')),
+  page_persisted boolean,
+  received_at timestamptz not null default now(),
+  unique (participant_id, is_practice, trial_index, attempt_id, sequence)
+);
+
 create index if not exists idx_trials_participant_id on public.trials (participant_id);
 create index if not exists idx_trials_condition_id on public.trials (condition_id);
 
 -- Lock down direct public/anon API access; Next.js server routes use service_role key
 alter table public.participants enable row level security;
 alter table public.trials enable row level security;
-revoke all on table public.participants, public.trials from anon, authenticated, public;
+alter table public.trial_events enable row level security;
+revoke all on table public.participants, public.trials, public.trial_events from anon, authenticated, public;
+grant select, insert on table public.trial_events to service_role;

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
 import { computeBayesianPosteriorB } from "@/lib/bayesian";
+import { isUuid } from "@/lib/trial-events";
 import {
   DuplicateTrialError,
   getParticipantById,
@@ -34,6 +35,11 @@ export async function POST(req: NextRequest) {
         { error: "Invalid trial identifier" },
         { status: 400 }
       );
+    }
+
+    const attemptId = body.attemptId;
+    if (attemptId != null && !isUuid(attemptId)) {
+      return NextResponse.json({ error: "Invalid attemptId" }, { status: 400 });
     }
 
     if (body.chosenCard !== "A" && body.chosenCard !== "B") {
@@ -212,6 +218,7 @@ export async function POST(req: NextRequest) {
 
     const record: SavedTrialRecord = {
       participantId: participant.id,
+      attemptId: attemptId?.toLowerCase() ?? null,
       trialIndex: planned.trialIndex,
       isPractice: planned.isPractice,
       conditionId: planned.conditionId,

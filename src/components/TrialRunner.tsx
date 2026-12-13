@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
 import { formatMoney, Lang, TRANSLATIONS } from "@/lib/i18n";
+import { createTrialEventRecorder } from "@/lib/trial-events";
 import {
   BeliefIncentiveArm,
   CardOption,
@@ -12,23 +13,28 @@ import {
   SliderLogEvent,
 } from "@/types/experiment";
 
-interface TrialRunnerProps {
+export type TourTarget = "prior" | "payoff" | "mode" | "signals" | "forecast" | "choice" | "feedback";
+
+interface DemoRound {
+  winner: CardOption;
+  focus?: TourTarget;
+  guided: boolean;
+  onStart: () => void;
+  onResult: () => void;
+  onReplay: () => void;
+}
+
+// A demo has no participant identity. Only the study path records events or saves a choice.
+type TrialRunnerProps = {
   lang: Lang;
-  participantId: string;
   beliefIncentiveArm: BeliefIncentiveArm;
   trial: ClientTrial;
   totalInBlock: number;
   onTrialFinished: () => void;
-  previewState?: {
-    hasStarted?: boolean;
-    signalsObserved: ObservedSignalEvent[];
-    sliderPercent: number;
-    nextSignalProgressPct?: number;
-    nextSignalRemainingSec?: string;
-    pendingGuard?: PendingGuardState | null;
-    feedback?: FeedbackState | null;
-  };
-}
+} & (
+  | { participantId: string; demo?: never }
+  | { participantId?: never; demo: DemoRound }
+);
 
 interface FeedbackState {
   trueState: CardOption;
@@ -38,12 +44,6 @@ interface FeedbackState {
   signalsCount: number;
 }
 
-interface PendingGuardState {
-  clickedCard: CardOption;
-  sliderBPercent: number;
-  clickedActiveMs: number;
-}
-
 export default function TrialRunner({
   lang,
   participantId,
@@ -51,74 +51,49 @@ export default function TrialRunner({
   trial,
   totalInBlock,
   onTrialFinished,
-  previewState,
+  demo,
 }: TrialRunnerProps) {
-  const t = TRANSLATIONS[lang].trial;
-
-  const initPercent = previewState
-    ? previewState.sliderPercent
-    : Math.round(trial.priorB * 100);
-
-  const [hasStarted, setHasStarted] = useState<boolean>(
-    previewState ? (previewState.hasStarted ?? true) : false
-  );
-  const [sliderPercent, setSliderPercent] = useState<number>(initPercent);
-  const [signalsObserved, setSignalsObserved] = useState<ObservedSignalEvent[]>(
-    previewState?.signalsObserved ?? []
-  );
-  const [nextSignalProgressPct, setNextSignalProgressPct] = useState<number>(
-    previewState?.nextSignalProgressPct ?? 0
-  );
-  const [nextSignalRemainingSec, setNextSignalRemainingSec] = useState<string>(
-    previewState?.nextSignalRemainingSec ??
-      ((trial.refreshIntervalMs ?? 1000) / 1000).toFixed(1)
+  const { trial: t, instructions: guide } = TRANSLATIONS[lang];
+  const isDemo = !!demo;
+  const focus = demo?.focus;
+  const freezeIllustration = demo?.guided && focus !== "signals";
+  const [hasStarted, setHasStarted] = useState(demo?.guided ?? false);
+  const [sliderPercent, setSliderPercent] = useState(Math.round(trial.priorB * 100));
+  const [signalsObserved, setSignalsObserved] = useState<ObservedSignalEvent[]>([]);
+  const [nextSignalProgressPct, setNextSignalProgressPct] = useState(0);
+  const [nextSignalRemainingSec, setNextSignalRemainingSec] = useState(
+    ((trial.refreshIntervalMs ?? 1000) / 1000).toFixed(1)
   );
   const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<FeedbackState | null>(
-    previewState?.feedback ?? null
-  );
+  const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [pendingGuard, setPendingGuard] = useState<PendingGuardState | null>(
-    previewState?.pendingGuard ?? null
-  );
+  // While dragging, only the preview changes. The previous report stays in effect.
+  const [draftPercent, setDraftPercent] = useState<number | null>(null);
 
   const trialStartPerfRef = useRef<number>(0);
-  const pausedMsTotalRef = useRef<number>(0);
-  const guardPausedAtPerfRef = useRef<number | null>(null);
-  const pendingGuardRef = useRef<PendingGuardState | null>(null);
-
   const signalsObservedRef = useRef<ObservedSignalEvent[]>([]);
   const sliderEventsRef = useRef<SliderLogEvent[]>([]);
   const committedRevisionsRef = useRef<CommittedRevision[]>([]);
   const lastCommittedRef = useRef<number>(trial.priorB);
-  const mismatchGuardCountRef = useRef<number>(0);
   const hasEndedRef = useRef<boolean>(false);
+  const decisionActiveTimeRef = useRef<number | null>(null);
+  const trialEventsRef = useRef<ReturnType<typeof createTrialEventRecorder> | null>(null);
 
-  const getActiveElapsedMs = () => {
-    const now =
-      guardPausedAtPerfRef.current !== null
-        ? guardPausedAtPerfRef.current
-        : performance.now();
-    return Math.max(
-      0,
-      Math.round(now - trialStartPerfRef.current - pausedMsTotalRef.current)
-    );
-  };
+  const getActiveElapsedMs = (at = performance.now()) =>
+    Math.max(0, Math.round(at - trialStartPerfRef.current));
 
   // Reset per-round state whenever `trial` changes
   useEffect(() => {
-    if (previewState) return;
+    if (isDemo) return;
     trialStartPerfRef.current = 0;
-    pausedMsTotalRef.current = 0;
-    guardPausedAtPerfRef.current = null;
-    pendingGuardRef.current = null;
     hasEndedRef.current = false;
+    decisionActiveTimeRef.current = null;
+    trialEventsRef.current = null;
     signalsObservedRef.current = [];
     sliderEventsRef.current = [];
     committedRevisionsRef.current = [];
     lastCommittedRef.current = trial.priorB;
-    mismatchGuardCountRef.current = 0;
-
+    setDraftPercent(null);
     setHasStarted(false);
     setSliderPercent(Math.round(trial.priorB * 100));
     setSignalsObserved([]);
@@ -129,19 +104,48 @@ export default function TrialRunner({
     setFeedback(null);
     setErrorMsg(null);
     setSubmitting(false);
-    setPendingGuard(null);
-  }, [trial, previewState]);
+  }, [trial, isDemo]);
+
+  useEffect(() => {
+    if (isDemo) return;
+
+    const onVisibility = () => {
+      trialEventsRef.current?.record(
+        document.hidden ? "visibility_hidden" : "visibility_visible"
+      );
+    };
+    const onBlur = () => trialEventsRef.current?.record("window_blur");
+    const onFocus = () => trialEventsRef.current?.record("window_focus");
+    const onPageHide = (event: PageTransitionEvent) => {
+      trialEventsRef.current?.record("page_hide", { pagePersisted: event.persisted });
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, [isDemo]);
 
   // Start automatic signal timer & smooth countdown bar ONLY after Start Round is clicked
   useEffect(() => {
-    if (previewState || !hasStarted) return;
+    if (!hasStarted || freezeIllustration || feedback) return;
     if (trial.supplyMode === "self_paced" || !trial.refreshIntervalMs) {
       return;
     }
 
     const intervalMs = trial.refreshIntervalMs;
+    // The illustrated board moves only on the signal tip. A full demo uses Start Round.
+    if (demo?.guided) {
+      trialStartPerfRef.current = performance.now() - signalsObservedRef.current.length * intervalMs;
+    }
     const pollerId = window.setInterval(() => {
-      if (hasEndedRef.current || pendingGuardRef.current !== null) return;
+      if (hasEndedRef.current) return;
       const currentCount = signalsObservedRef.current.length;
       if (currentCount >= trial.signals.length) {
         setNextSignalProgressPct(100);
@@ -150,10 +154,7 @@ export default function TrialRunner({
         return;
       }
 
-      const activeMs = Math.max(
-        0,
-        performance.now() - trialStartPerfRef.current - pausedMsTotalRef.current
-      );
+      const activeMs = Math.max(0, performance.now() - trialStartPerfRef.current);
       const prevTargetMs = currentCount * intervalMs;
       const nextTargetMs = (currentCount + 1) * intervalMs;
 
@@ -193,24 +194,30 @@ export default function TrialRunner({
     return () => {
       window.clearInterval(pollerId);
     };
-  }, [hasStarted, trial, previewState]);
+  }, [hasStarted, trial, freezeIllustration, demo?.guided, feedback]);
 
   const handleStartRound = () => {
-    trialStartPerfRef.current = performance.now();
-    pausedMsTotalRef.current = 0;
-    guardPausedAtPerfRef.current = null;
+    if (trialEventsRef.current || hasStarted) return;
+    const startedAt = performance.now();
+    trialStartPerfRef.current = startedAt;
+    if (demo) {
+      setHasStarted(true);
+      demo.onStart();
+      return;
+    }
+    trialEventsRef.current = createTrialEventRecorder(
+      { participantId, trialIndex: trial.trialIndex, isPractice: trial.isPractice },
+      startedAt,
+      (at) => ({
+        activeTimeMs: decisionActiveTimeRef.current ?? getActiveElapsedMs(at),
+        signalStep: signalsObservedRef.current.length,
+      })
+    );
     setHasStarted(true);
   };
 
   const handleDrawSelfPacedSignal = () => {
-    if (
-      !hasStarted ||
-      hasEndedRef.current ||
-      feedback ||
-      pendingGuardRef.current !== null
-    ) {
-      return;
-    }
+    if (freezeIllustration || !hasStarted || hasEndedRef.current || feedback) return;
     const currentCount = signalsObservedRef.current.length;
     if (currentCount >= trial.signals.length) return;
     const nextEvent: ObservedSignalEvent = {
@@ -227,7 +234,7 @@ export default function TrialRunner({
     eventType: SliderLogEvent["eventType"],
     percentVal: number
   ) => {
-    if (!hasStarted) return;
+    if (isDemo || !hasStarted || hasEndedRef.current) return;
     const prob = Number((percentVal / 100).toFixed(2));
     const tMs = getActiveElapsedMs();
     const signalStep = signalsObservedRef.current.length;
@@ -249,25 +256,37 @@ export default function TrialRunner({
     }
   };
 
-  const submitFinalDecision = async (
-    chosenCard: CardOption,
-    stoppingTimeMs: number,
-    mismatchConfirmed: boolean
-  ) => {
-    if (hasEndedRef.current || submitting) return;
+  const submitFinalDecision = async (chosenCard: CardOption) => {
+    if (!hasStarted || hasEndedRef.current || submitting || (focus && focus !== "choice")) return;
+
+    if (demo) {
+      hasEndedRef.current = true;
+      const count = signalsObservedRef.current.length;
+      const isCorrect = chosenCard === demo.winner;
+      const amount = EXPERIMENT_CONFIG.choiceTrialBudget +
+        (isCorrect ? trial.stakeAmount : 0) - count * trial.costPerSignal;
+      setDraftPercent(null);
+      setFeedback({
+        trueState: demo.winner,
+        chosenCard,
+        isCorrect,
+        choiceNetPayoff: Number(amount.toFixed(2)),
+        signalsCount: count,
+      });
+      demo.onResult();
+      return;
+    }
+
+    // Both choices stop on the first click, independently of the slider.
+    const clickedAt = performance.now();
+    const stoppingTimeMs = Math.max(1, getActiveElapsedMs(clickedAt));
+    const trialEvents = trialEventsRef.current;
+    trialEvents?.record("choice_click", { card: chosenCard }, clickedAt);
     hasEndedRef.current = true;
+    decisionActiveTimeRef.current = stoppingTimeMs;
     setSubmitting(true);
     setErrorMsg(null);
-
-    const finalReport = Number((sliderPercent / 100).toFixed(2));
-
-    if (finalReport !== lastCommittedRef.current) {
-      committedRevisionsRef.current.push({
-        tMs: stoppingTimeMs,
-        value: finalReport,
-        signalStep: signalsObservedRef.current.length,
-      });
-    }
+    setDraftPercent(null);
 
     try {
       const res = await fetch("/api/trial/save", {
@@ -275,16 +294,18 @@ export default function TrialRunner({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           participantId,
+          attemptId: trialEvents?.attemptId,
           trialIndex: trial.trialIndex,
           isPractice: trial.isPractice,
           signalsObserved: signalsObservedRef.current,
           sliderEvents: sliderEventsRef.current,
           committedRevisions: committedRevisionsRef.current,
-          finalReport,
+          finalReport: lastCommittedRef.current,
           stoppingTimeMs,
           chosenCard,
-          mismatchGuardCount: mismatchGuardCountRef.current,
-          mismatchConfirmed,
+          // Keep compatibility with the earlier confirmation-based records.
+          mismatchGuardCount: 0,
+          mismatchConfirmed: false,
         }),
       });
       const data = await res.json();
@@ -292,6 +313,8 @@ export default function TrialRunner({
         throw new Error(data.error || "Failed to save trial");
       }
 
+      trialEvents?.record("trial_saved", { card: chosenCard });
+      trialEventsRef.current = null;
       setFeedback({
         trueState: data.trueState,
         chosenCard,
@@ -300,6 +323,8 @@ export default function TrialRunner({
         signalsCount: signalsObservedRef.current.length,
       });
     } catch (err) {
+      trialEvents?.record("save_failed", { card: chosenCard });
+      decisionActiveTimeRef.current = null;
       hasEndedRef.current = false;
       setErrorMsg(
         err instanceof Error ? err.message : "Network error while saving trial."
@@ -309,61 +334,11 @@ export default function TrialRunner({
     }
   };
 
-  const handleChooseCardClick = (chosenCard: CardOption) => {
-    if (
-      !hasStarted ||
-      hasEndedRef.current ||
-      submitting ||
-      pendingGuardRef.current !== null
-    ) {
-      return;
-    }
-
-    const activeMs = Math.max(1, getActiveElapsedMs());
-    const isMismatch =
-      (sliderPercent < 45 && chosenCard === "B") ||
-      (sliderPercent > 55 && chosenCard === "A");
-
-    if (isMismatch) {
-      mismatchGuardCountRef.current += 1;
-      guardPausedAtPerfRef.current = performance.now();
-      const guardObj: PendingGuardState = {
-        clickedCard: chosenCard,
-        sliderBPercent: sliderPercent,
-        clickedActiveMs: activeMs,
-      };
-      pendingGuardRef.current = guardObj;
-      setPendingGuard(guardObj);
-      return;
-    }
-
-    submitFinalDecision(chosenCard, activeMs, false);
-  };
-
-  const handleGuardGoBack = () => {
-    if (guardPausedAtPerfRef.current !== null) {
-      pausedMsTotalRef.current +=
-        performance.now() - guardPausedAtPerfRef.current;
-      guardPausedAtPerfRef.current = null;
-    }
-    pendingGuardRef.current = null;
-    setPendingGuard(null);
-  };
-
-  const handleGuardConfirm = () => {
-    if (!pendingGuardRef.current) return;
-    const { clickedCard, clickedActiveMs } = pendingGuardRef.current;
-    pendingGuardRef.current = null;
-    setPendingGuard(null);
-    submitFinalDecision(clickedCard, clickedActiveMs, true);
-  };
-
   const countA = signalsObserved.filter((s) => s.signal === "A").length;
   const countB = signalsObserved.filter((s) => s.signal === "B").length;
   const priorAPct = Math.round((1 - trial.priorB) * 100);
   const priorBPct = Math.round(trial.priorB * 100);
-  const sliderAPct = 100 - sliderPercent;
-  const sliderBPct = sliderPercent;
+  const displayPercent = draftPercent ?? sliderPercent;
   const signalCostTotal = signalsObserved.length * trial.costPerSignal;
   const netWinPayoff =
     EXPERIMENT_CONFIG.choiceTrialBudget + trial.stakeAmount - signalCostTotal;
@@ -383,60 +358,12 @@ export default function TrialRunner({
       ? "bg-indigo-50 text-indigo-900 border border-indigo-200"
       : "bg-teal-50 text-teal-900 border border-teal-200";
 
-  const favoredSliderCard: "A" | "B" | "even" =
-    sliderPercent < 50 ? "A" : sliderPercent > 50 ? "B" : "even";
-
   const allSignalsArrived = signalsObserved.length >= trial.signals.length;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4 relative">
-      {/* Soft Confirmation Guard Modal */}
-      {pendingGuard && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 px-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
-            <div className="flex items-center gap-2 text-amber-700">
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-amber-100 text-xs font-extrabold">
-                !
-              </span>
-              <h3 className="text-base font-bold text-slate-900">
-                {t.guardTitle}
-              </h3>
-            </div>
-            <p className="text-sm leading-relaxed text-slate-700">
-              {t.guardBody(
-                pendingGuard.sliderBPercent < 50 ? "A" : "B",
-                100 - pendingGuard.sliderBPercent,
-                pendingGuard.sliderBPercent,
-                pendingGuard.clickedCard
-              )}
-            </p>
-            <p className="text-xs text-slate-500">{t.guardPauseNote}</p>
-            <div className="grid grid-cols-2 gap-3 pt-2">
-              <button
-                type="button"
-                onClick={handleGuardGoBack}
-                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50"
-              >
-                {t.guardGoBack}
-              </button>
-              <button
-                type="button"
-                onClick={handleGuardConfirm}
-                className={`rounded-xl px-4 py-2.5 text-sm font-bold text-white ${
-                  pendingGuard.clickedCard === "A"
-                    ? "bg-blue-600 hover:bg-blue-700"
-                    : "bg-red-600 hover:bg-red-700"
-                }`}
-              >
-                {t.guardConfirm(pendingGuard.clickedCard)}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
+    <div className="trial-board mx-auto max-w-4xl tabular-nums">
       {/* Compact Top Bar: Round Progress + Speed on Left, Quiet Constant Rules on Right */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2">
           <span
             className={`rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wide ${
@@ -445,11 +372,11 @@ export default function TrialRunner({
                 : "bg-slate-900 text-white"
             }`}
           >
-            {trial.isPractice
+            {demo ? guide.demo : (trial.isPractice
               ? t.practiceBadge(trial.trialIndex, totalInBlock)
-              : t.mainBadge(trial.trialIndex, totalInBlock)}
+              : t.mainBadge(trial.trialIndex, totalInBlock))}
           </span>
-          <span
+          <span data-tour="mode"
             className={`rounded-full px-3 py-1 text-xs font-bold ${supplyBadgeClass}`}
           >
             {supplyModeLabel}
@@ -460,13 +387,7 @@ export default function TrialRunner({
           <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
             {t.accuracyQuietBadge(Math.round(trial.signalDiagnosticity * 100))}
           </span>
-          <span
-            className={`rounded-full px-2.5 py-1 text-xs font-medium ${
-              beliefIncentiveArm === "incentivized"
-                ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                : "bg-slate-100 text-slate-600"
-            }`}
-          >
+          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
             {beliefIncentiveArm === "incentivized"
               ? t.beliefBonusInc
               : t.beliefBonusFlat(
@@ -476,103 +397,53 @@ export default function TrialRunner({
         </div>
       </div>
 
-      {/* Prominent 2-Column Dynamic Setup Banner: ① Prior Odds & ② Auto-Calculated Live Payoff */}
-      <div className="grid gap-4 md:grid-cols-2">
-        {/* ① Starting Prior Odds */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
-              {t.priorTitle}
-            </p>
-            <span
-              className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                priorAPct === 50
-                  ? "bg-slate-100 text-slate-700"
-                  : priorAPct > 50
-                  ? "bg-blue-100 text-blue-900"
-                  : "bg-red-100 text-red-900"
-              }`}
-            >
-              {priorAPct === 50
-                ? t.priorEvenTag
-                : priorAPct > 50
-                ? t.priorFavoursTag("A", priorAPct)
-                : t.priorFavoursTag("B", priorBPct)}
-            </span>
-          </div>
-
-          <div className="mt-2.5 flex items-baseline justify-between">
-            <div className="text-blue-700">
-              <span className="text-xs font-bold uppercase">{t.cardA}</span>
-              <div className="text-2xl font-extrabold leading-tight">
-                {priorAPct}%
-              </div>
+      <div className="grid gap-[var(--trial-gap)] md:grid-cols-2">
+        <section data-tour="prior" className="trial-panel flex flex-col justify-between">
+          <h3 className="trial-label">{t.priorTitle}</h3>
+          <div className="my-1.5 flex justify-between">
+            <div className="text-blue-800">
+              <span className="text-sm font-semibold">{t.cardA}</span>
+              <div className="text-2xl font-bold leading-tight">{priorAPct}%</div>
             </div>
-            <div className="text-right text-red-700">
-              <span className="text-xs font-bold uppercase">{t.cardB}</span>
-              <div className="text-2xl font-extrabold leading-tight">
-                {priorBPct}%
-              </div>
+            <div className="text-right text-red-800">
+              <span className="text-sm font-semibold">{t.cardB}</span>
+              <div className="text-2xl font-bold leading-tight">{priorBPct}%</div>
             </div>
           </div>
-
-          <div className="mt-2.5 flex h-3 w-full overflow-hidden rounded-full bg-slate-100">
+          <div className="flex h-2.5 overflow-hidden rounded-full" aria-hidden="true">
             <div className="bg-blue-600" style={{ width: `${priorAPct}%` }} />
             <div className="bg-red-600" style={{ width: `${priorBPct}%` }} />
           </div>
-        </div>
+        </section>
 
-        {/* ② Live Choice Payoff (Auto-Calculated) */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs flex flex-col justify-between">
+        <section data-tour="payoff" className="trial-panel">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
-              {t.payoffTitle}
-            </p>
-            <span
-              className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                trial.stakeLevel === "high"
-                  ? "bg-purple-100 text-purple-900 border border-purple-200"
-                  : "bg-sky-100 text-sky-900 border border-sky-200"
-              }`}
-            >
+            <h3 className="trial-label">{t.payoffTitle}</h3>
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
               {trial.stakeLevel === "high"
                 ? t.stakeBadgeHigh(formatMoney(trial.stakeAmount, lang))
                 : t.stakeBadgeLow(formatMoney(trial.stakeAmount, lang))}
             </span>
           </div>
-
-          <div className="mt-2.5 grid grid-cols-2 gap-2.5">
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2">
-              <span className="block text-[11px] font-bold uppercase text-emerald-800">
-                {t.ifRight}
-              </span>
-              <span className="text-xl font-extrabold text-emerald-900">
-                {formatMoney(netWinPayoff, lang)}
-              </span>
+          <div className="my-2 grid grid-cols-2 gap-2">
+            <div className="flex items-center justify-between gap-1 rounded-lg bg-emerald-50 px-3 py-2 text-emerald-900">
+              <span className="text-xs font-semibold">{t.ifRight}</span>
+              <strong className="text-xl">{formatMoney(netWinPayoff, lang)}</strong>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="block text-[11px] font-bold uppercase text-slate-600">
-                {t.ifWrong}
-              </span>
-              <span className="text-xl font-extrabold text-slate-800">
-                {formatMoney(netLossPayoff, lang)}
-              </span>
+            <div className="flex items-center justify-between gap-1 rounded-lg bg-slate-100 px-3 py-2 text-slate-800">
+              <span className="text-xs font-semibold">{t.ifWrong}</span>
+              <strong className="text-xl">{formatMoney(netLossPayoff, lang)}</strong>
             </div>
           </div>
-
-          <p className="mt-2 text-xs font-medium text-slate-500">
-            {t.feeSubline(
-              formatMoney(trial.costPerSignal, lang),
-              signalsObserved.length,
-              trial.signals.length
-            )}
+          <p className="text-[13px] leading-5 text-slate-600">
+            {t.feeSubline(formatMoney(trial.costPerSignal, lang), signalsObserved.length, trial.signals.length)}
           </p>
-        </div>
+        </section>
       </div>
 
       {/* Per-Round Ready Gate (Shown before participant starts the signal timer) */}
       {!hasStarted && !feedback ? (
-        <div className="rounded-2xl border-2 border-slate-300 bg-white p-8 text-center shadow-xs space-y-4">
+        <div className="rounded-2xl border border-slate-200 bg-white px-6 py-8 text-center shadow-xs space-y-4">
           <div className="mx-auto inline-flex items-center gap-2 rounded-full bg-slate-100 px-3.5 py-1 text-xs font-bold text-slate-700">
             <span>{supplyModeLabel}</span>
           </div>
@@ -580,7 +451,7 @@ export default function TrialRunner({
             {t.readyGateTitle}
           </h3>
           <p className="mx-auto max-w-lg text-sm leading-relaxed text-slate-600">
-            {t.readyGateSub(supplyModeLabel)}
+            {t.readyGateSub}
           </p>
           <div className="pt-1">
             <button
@@ -594,277 +465,160 @@ export default function TrialRunner({
         </div>
       ) : (
         <>
-          {/* ③ Signal Stream Panel: Left=Card A, Center=Action/Countdown, Right=Card B */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
-            <div className="mb-3.5 grid grid-cols-3 items-center gap-3">
-              {/* Left = Card A Counter */}
-              <div className="justify-self-start rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-left min-w-[128px]">
-                <span className="text-xs font-bold uppercase text-blue-700">
-                  ③ {t.signalsForA}
-                </span>
-                <div className="text-2xl font-extrabold text-blue-900 leading-tight">
-                  {countA}
-                </div>
+          <section data-tour="signals" className="trial-panel" aria-label={t.signalHistory} inert={!!focus && focus !== "signals"}>
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+              <div className="flex items-center gap-2 text-blue-800">
+                <span className="text-sm font-semibold">③ {t.signalsForA}</span>
+                <strong className="text-2xl">{countA}</strong>
               </div>
 
-              {/* Center = Self-Paced Draw Button OR Auto Countdown Bar */}
-              <div className="justify-self-center w-full max-w-[240px] text-center">
-                {!feedback && trial.supplyMode === "self_paced" && (
+              <div className="flex h-11 w-60 max-w-[32vw] items-center justify-center text-center">
+                {feedback ? null : allSignalsArrived ? (
+                  <span className="text-sm font-semibold text-slate-700">{t.maxSignalsReached}</span>
+                ) : trial.supplyMode === "self_paced" ? (
                   <button
                     type="button"
                     onClick={handleDrawSelfPacedSignal}
-                    disabled={
-                      allSignalsArrived || submitting || pendingGuard !== null
-                    }
-                    className="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-2xs hover:bg-indigo-700 disabled:opacity-40 cursor-pointer"
+                    disabled={submitting}
+                    className="h-full w-full cursor-pointer rounded-xl border border-indigo-300 bg-indigo-50 text-sm font-bold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
                   >
-                    {allSignalsArrived
-                      ? t.maxSignalsReached
-                      : t.drawNextSignal(formatMoney(trial.costPerSignal, lang))}
+                    {t.drawNextSignal(formatMoney(trial.costPerSignal, lang))}
                   </button>
-                )}
-
-                {!feedback &&
-                  trial.supplyMode !== "self_paced" &&
-                  !allSignalsArrived && (
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2">
-                      <div className="text-xs font-semibold text-slate-700">
-                        {t.nextSignalIn(nextSignalRemainingSec)}
-                      </div>
-                      <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                        <div
-                          className="h-full rounded-full bg-slate-700 transition-[width] duration-75"
-                          style={{ width: `${nextSignalProgressPct}%` }}
-                        />
-                      </div>
+                ) : (
+                  <div className="w-full px-2">
+                    <div className="text-[13px] font-semibold text-slate-700">
+                      {t.nextSignalIn(nextSignalRemainingSec)}
                     </div>
-                  )}
-
-                {!feedback &&
-                  trial.supplyMode !== "self_paced" &&
-                  allSignalsArrived && (
-                    <span className="inline-block rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
-                      {t.maxSignalsReached}
-                    </span>
-                  )}
-              </div>
-
-              {/* Right = Card B Counter */}
-              <div className="justify-self-end rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-right min-w-[128px]">
-                <span className="text-xs font-bold uppercase text-red-700">
-                  {t.signalsForB}
-                </span>
-                <div className="text-2xl font-extrabold text-red-900 leading-tight">
-                  {countB}
-                </div>
-              </div>
-            </div>
-
-            {/* Signal Chips Tray */}
-            <div className="min-h-[76px] rounded-xl border border-slate-200 bg-slate-50 p-3">
-              {signalsObserved.length === 0 ? (
-                <p className="py-3.5 text-center text-sm text-slate-500">
-                  {trial.supplyMode === "self_paced"
-                    ? t.emptySelfPaced
-                    : t.emptyAuto}
-                </p>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2">
-                  {signalsObserved.map((ev, idx) => {
-                    const isLatest =
-                      idx === signalsObserved.length - 1 && !feedback;
-                    return (
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-200">
                       <div
-                        key={ev.step}
-                        className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold border transition-all ${
-                          ev.signal === "A"
-                            ? isLatest
-                              ? "bg-blue-100 text-blue-950 border-blue-500 ring-2 ring-blue-400/60 shadow-2xs"
-                              : "bg-blue-50 text-blue-900 border-blue-200"
-                            : isLatest
-                            ? "bg-red-100 text-red-950 border-red-500 ring-2 ring-red-400/60 shadow-2xs"
-                            : "bg-red-50 text-red-900 border-red-200"
-                        }`}
-                      >
-                        <span className="opacity-60">#{ev.step}</span>
-                        <span>{ev.signal === "A" ? t.cardA : t.cardB}</span>
-                        {isLatest && (
-                          <span
-                            className={`ml-0.5 rounded px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-white ${
-                              ev.signal === "A" ? "bg-blue-700" : "bg-red-700"
-                            }`}
-                          >
-                            {t.latestBadge}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                        className="h-full rounded-full bg-slate-700"
+                        style={{ width: `${nextSignalProgressPct}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 text-red-800">
+                <strong className="text-2xl">{countB}</strong>
+                <span className="text-sm font-semibold">{t.signalsForB}</span>
+              </div>
             </div>
 
-            {/* 20-Signal Cap Reached Notice */}
-            {!feedback && allSignalsArrived && (
-              <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-center text-xs font-semibold text-amber-950">
-                {t.allSignalsDoneBanner(trial.signals.length)}
-              </div>
-            )}
-          </div>
+            {/* Reserve every position, including the status line, from the first frame. */}
+            <ol className="signal-grid" aria-label={t.signalHistory}>
+              {Array.from({ length: trial.signals.length }, (_, i) => {
+                const event = signalsObserved[i];
+                const latest = !feedback && i === signalsObserved.length - 1;
+                return (
+                  <li
+                    key={i}
+                    aria-hidden={!event}
+                    aria-current={latest ? "step" : undefined}
+                    className={!event
+                      ? "border-slate-200 bg-slate-50 text-slate-400"
+                      : event.signal === "A"
+                        ? "border-blue-200 bg-blue-50 text-blue-800"
+                        : "border-red-200 bg-red-50 text-red-800"}
+                  >
+                    <span className="text-[11px]">#{i + 1}</span>
+                    <strong>{event?.signal}</strong>
+                  </li>
+                );
+              })}
+            </ol>
+            <p className="mt-2 text-center text-[13px] leading-5 text-slate-600">
+              {feedback ? t.signalHistory : allSignalsArrived
+                ? t.allSignalsDoneBanner(trial.signals.length)
+                : signalsObserved.length === 0 ? t.zeroSignals : t.signalOrder}
+            </p>
+          </section>
 
-          {/* ④ Symmetric Mouse Probability Slider + Card Choice Panel */}
           {!feedback ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-5">
-              <div>
-                <p className="text-sm font-bold text-slate-900 text-center">
-                  ④ {t.reportTitle}
-                </p>
-                <p className="mb-3 text-xs text-slate-500 text-center">
-                  {t.reportSub}
-                </p>
-
-                {/* Symmetric Left=A Blue / Right=B Red Live Readout */}
-                <div className="grid grid-cols-3 items-center gap-2 mb-3">
-                  <div
-                    className={`rounded-xl border px-4 py-2 text-left transition-all ${
-                      favoredSliderCard === "A"
-                        ? "border-blue-500 bg-blue-50 shadow-2xs"
-                        : "border-slate-200 bg-slate-50 opacity-75"
-                    }`}
-                  >
-                    <div className="text-xs font-semibold uppercase text-blue-700">
-                      {t.cardAChance}
-                    </div>
-                    <div className="text-2xl font-extrabold text-blue-800">
-                      {sliderAPct}%
-                    </div>
+            <section className="trial-panel">
+              <div data-tour="forecast" inert={!!focus && focus !== "forecast"}>
+                <div className="grid grid-cols-[1fr_2.5fr_1fr] items-center gap-2">
+                  <div className="text-blue-800">
+                    <div className="text-[13px] font-semibold">{t.cardAChance}</div>
+                    <div className="text-2xl font-bold leading-tight">{100 - displayPercent}%</div>
                   </div>
-
                   <div className="text-center">
-                    <span
-                      className={`inline-block rounded-full px-3 py-1 text-xs font-bold ${
-                        favoredSliderCard === "A"
-                          ? "bg-blue-100 text-blue-800"
-                          : favoredSliderCard === "B"
-                          ? "bg-red-100 text-red-800"
-                          : "bg-slate-100 text-slate-700"
-                      }`}
-                    >
-                      {favoredSliderCard === "A"
-                        ? t.leaningA
-                        : favoredSliderCard === "B"
-                        ? t.leaningB
-                        : t.evenSplit}
-                    </span>
+                    <h3 className="text-sm font-bold text-slate-900">④ {t.reportTitle}</h3>
+                    <p className="text-[13px] leading-5 text-slate-600">
+                      {draftPercent === null ? t.reportSub : t.effectiveReport(100 - sliderPercent, sliderPercent)}
+                    </p>
                   </div>
-
-                  <div
-                    className={`rounded-xl border px-4 py-2 text-right transition-all ${
-                      favoredSliderCard === "B"
-                        ? "border-red-500 bg-red-50 shadow-2xs"
-                        : "border-slate-200 bg-slate-50 opacity-75"
-                    }`}
-                  >
-                    <div className="text-xs font-semibold uppercase text-red-700">
-                      {t.cardBChance}
-                    </div>
-                    <div className="text-2xl font-extrabold text-red-800">
-                      {sliderBPct}%
-                    </div>
+                  <div className="text-right text-red-800">
+                    <div className="text-[13px] font-semibold">{t.cardBChance}</div>
+                    <div className="text-2xl font-bold leading-tight">{displayPercent}%</div>
                   </div>
                 </div>
 
-                <div className="px-1 pt-0.5 pb-1">
+                <div className="forecast-scale">
+                  <div className="forecast-positions h-5">
+                    <span className="forecast-start text-xs text-slate-600" style={{ left: `${priorBPct}%` }}>
+                      {t.priorMarkerLabel}
+                    </span>
+                  </div>
                   <input
                     type="range"
                     min={0}
                     max={100}
                     step={1}
-                    value={sliderPercent}
-                    disabled={submitting || pendingGuard !== null}
-                    onKeyDown={(e) => e.preventDefault()}
-                    onPointerDown={() =>
-                      logSliderEvent("drag_start", sliderPercent)
-                    }
+                    aria-label={t.reportTitle}
+                    aria-valuetext={`${t.cardA} ${100 - displayPercent}%, ${t.cardB} ${displayPercent}%`}
+                    value={displayPercent}
+                    disabled={submitting}
+                    onKeyDown={(e) => { if (e.key !== "Tab") e.preventDefault(); }}
+                    onPointerDown={(e) => {
+                      if (!e.isPrimary || e.button !== 0) return;
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      logSliderEvent("drag_start", sliderPercent);
+                      setDraftPercent(sliderPercent);
+                    }}
                     onChange={(e) => {
-                      const val = Number(e.target.value);
-                      setSliderPercent(val);
-                      logSliderEvent("move", val);
+                      const value = Number(e.currentTarget.value);
+                      setDraftPercent(value);
+                      logSliderEvent("move", value);
                     }}
                     onPointerUp={(e) => {
-                      const val = Number((e.target as HTMLInputElement).value);
-                      logSliderEvent("commit", val);
+                      if (!e.isPrimary || e.button !== 0) return;
+                      const value = Number(e.currentTarget.value);
+                      logSliderEvent("commit", value);
+                      setSliderPercent(value);
+                      setDraftPercent(null);
                     }}
+                    onPointerCancel={() => setDraftPercent(null)}
+                    onLostPointerCapture={() => setDraftPercent(null)}
                     className="belief-slider block"
                   />
-
-                  {/* Prior Reference Marker Aligned Pixel-Perfectly with 38px Range Thumb Center */}
-                  <div className="relative h-6 mt-0.5">
-                    <div
-                      className="absolute top-0 -translate-x-1/2"
-                      style={{
-                        left: `calc(19px + (100% - 38px) * ${trial.priorB})`,
-                      }}
-                    >
-                      <span
-                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap border ${
-                          priorAPct === 50
-                            ? "bg-slate-100 text-slate-700 border-slate-300"
-                            : priorAPct > 50
-                            ? "bg-blue-50 text-blue-800 border-blue-200"
-                            : "bg-red-50 text-red-800 border-red-200"
-                        }`}
-                      >
-                        {t.priorMarkerLabel(priorAPct, priorBPct)}
+                  <div className="forecast-positions h-6 text-xs font-semibold text-slate-600">
+                    {[t.tick100A, t.tick75A, t.tick50, t.tick75B, t.tick100B].map((label, i) => (
+                      <span className="forecast-tick" key={i} style={{ left: `${i * 25}%` }}>
+                        {label}
                       </span>
-                    </div>
-                  </div>
-
-                  <div className="mt-0.5 flex justify-between text-xs font-semibold text-slate-500">
-                    <span className="text-blue-700">{t.tick100A}</span>
-                    <span>{t.tick75A}</span>
-                    <span>{t.tick50}</span>
-                    <span>{t.tick75B}</span>
-                    <span className="text-red-700">{t.tick100B}</span>
+                    ))}
                   </div>
                 </div>
               </div>
 
-              {errorMsg && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
-                  {errorMsg}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-6 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  disabled={submitting || pendingGuard !== null}
-                  onClick={() => handleChooseCardClick("A")}
-                  className={`rounded-xl px-6 py-3.5 text-base font-bold transition-all duration-150 disabled:opacity-50 cursor-pointer ${
-                    favoredSliderCard === "B"
-                      ? "border border-blue-200 bg-blue-50/50 text-blue-700/75 hover:bg-blue-100/70 hover:text-blue-800"
-                      : "border border-blue-600 bg-blue-600 text-white shadow-xs ring-2 ring-blue-600/20 hover:bg-blue-700"
-                  }`}
-                >
-                  {t.chooseABtn}
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting || pendingGuard !== null}
-                  onClick={() => handleChooseCardClick("B")}
-                  className={`rounded-xl px-6 py-3.5 text-base font-bold transition-all duration-150 disabled:opacity-50 cursor-pointer ${
-                    favoredSliderCard === "A"
-                      ? "border border-red-200 bg-red-50/50 text-red-700/75 hover:bg-red-100/70 hover:text-red-800"
-                      : "border border-red-600 bg-red-600 text-white shadow-xs ring-2 ring-red-600/20 hover:bg-red-700"
-                  }`}
-                >
-                  {t.chooseBBtn}
-                </button>
+              <div data-tour="choice" className="mt-3 grid grid-cols-2 gap-5" inert={!!focus && focus !== "choice"}>
+                {(["A", "B"] as const).map((card) => (
+                  <button
+                    key={card}
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => submitFinalDecision(card)}
+                    className="h-12 cursor-pointer rounded-xl bg-slate-800 px-4 text-base font-bold text-white hover:bg-slate-900 disabled:opacity-60"
+                  >
+                    {card === "A" ? t.chooseABtn : t.chooseBBtn}
+                  </button>
+                ))}
               </div>
-            </div>
+              {errorMsg && <p role="alert" className="mt-2 text-sm text-red-800">{errorMsg}</p>}
+            </section>
           ) : (
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs text-center space-y-4">
+            <div data-tour="feedback" className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs text-center space-y-4">
               <div
                 className={`mx-auto inline-flex rounded-full px-4 py-1 text-sm font-bold ${
                   feedback.isCorrect
@@ -883,15 +637,21 @@ export default function TrialRunner({
                 <strong className="text-slate-900">
                   {formatMoney(feedback.choiceNetPayoff, lang)}
                 </strong>
-                {trial.isPractice && t.feedbackPracticeNote}
+                {demo ? guide.demoNote : trial.isPractice && t.feedbackPracticeNote}
               </p>
-              <div>
+              <div className={demo ? "flex flex-wrap items-center justify-center gap-3" : undefined}>
+                {demo && (
+                  <button type="button" onClick={demo.onReplay}
+                    className="cursor-pointer rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-800 hover:bg-slate-50">
+                    {guide.retryDemo}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onTrialFinished}
                   className="rounded-xl bg-slate-900 px-6 py-3 text-sm font-bold text-white hover:bg-slate-800 cursor-pointer"
                 >
-                  {trial.isPractice && trial.trialIndex === totalInBlock
+                  {demo ? guide.toPay : trial.isPractice && trial.trialIndex === totalInBlock
                     ? t.nextFinishPractice
                     : !trial.isPractice && trial.trialIndex === totalInBlock
                     ? t.nextViewSummary
