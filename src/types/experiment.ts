@@ -82,6 +82,7 @@ export interface TrialEventBatch {
 }
 
 export interface RecordedTrialEvent extends TrialEvent, Omit<TrialEventBatch, "events"> {
+  id?: number; // Supabase identity. Local records use the attempt and sequence.
   receivedAt: string;
 }
 

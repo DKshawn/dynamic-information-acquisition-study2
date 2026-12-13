@@ -21,7 +21,7 @@ npm install
 npm run dev
 ```
 - Study entry: `http://localhost:3000`
-- Local Data Inspector & CSV export: `http://localhost:3000/admin`. Set `ADMIN_TOKEN` to unlock the inspector, then use **Recent Trial Events** or download `trial_events.csv` for the event log.
+- Open `http://localhost:3000/admin` with `ADMIN_TOKEN` to inspect data and download CSV files.
 - Test specific arm locally: `http://localhost:3000/?arm=incentivized` or `?arm=no_incentive`
 
 ## Connecting Supabase (Before Vercel Deployment)
@@ -31,3 +31,52 @@ npm run dev
    - `SUPABASE_SERVICE_ROLE_KEY`
    - `ADMIN_TOKEN` (recommended before deploying publicly)
 3. When ready to connect Prolific, set `NEXT_PUBLIC_PROLIFIC_COMPLETION_URL` and pass `?PROLIFIC_PID={{%PROLIFIC_PID%}}&STUDY_ID={{%STUDY_ID%}}&SESSION_ID={{%SESSION_ID%}}` in Prolific's study URL.
+
+## Analysis exports
+
+Sign in at `/admin` and open **CSV downloads**. Each link requests
+`/api/export?format=csv&table=<name>` using the admin session. The recent trials
+and events previews show 30 rows each. CSV downloads page through the full tables.
+For reproducible joins, download the set after submissions have finished. The
+files are separate requests and can reflect different times during a live study.
+
+| File | Row unit | Key fields and uses |
+| --- | --- | --- |
+| `participants.csv` | One session, including incomplete sessions | Assignment, consent, quiz attempts, both bonus draws, payment, random seed, full schedule and payout JSON |
+| `trials.csv` | One saved practice or main round | Conditions, generated and observed signals, raw slider traces, revisions, stopping time, choice, payoff, Bayesian benchmark, incentive arm and selected bonus flags |
+| `trial_events.csv` | One lifecycle event | Include attempts without a saved trial. Order each attempt by `sequence`. |
+| `trial_schedule.csv` | One assigned round | Left join to saved trials to find unsubmitted rounds. Generated signals include unseen draws. |
+| `signals.csv` | One displayed signal | `step`, `signal`, `arrived_at_ms` and posterior `bayesian_b`. Rounds with zero signals stay in `trials.csv`. |
+| `slider_events.csv` | One raw slider event | Drag starts, moves and releases, including unchanged releases |
+| `committed_revisions.csv` | One change to the effective forecast | Previous and new values, signed change and posterior at the recorded signal step |
+
+Join `participants.id` to `participant_id`. Match planned and saved rounds on
+`participant_id, is_practice, trial_index`. Include `attempt_id` when linking events
+to a submission. Practice and main rounds both start at 1. Use the within-file
+`sequence` to break timestamp ties. Use `signal_step` for the evidence available at
+each slider action. The local preview can have blank database-generated IDs.
+
+### Reproducing rewards
+
+- Use `choice_trial_index` and `belief_trial_index` with **main rounds only**.
+  The database columns `choice_bonus_trial_index` and `belief_bonus_trial_index`
+  are also exported. The `choice_trial_*` fields describe the selected card choice.
+- On the selected belief round, start with `prior_b` and apply committed revisions in
+  sequence through `t_ms <= belief_eval_time_ms`. The result is
+  `belief_report_at_eval` (probability of B). For `y = 1` if `belief_trial_true_state`
+  is B and 0 otherwise, `bsr_score` is `1 - (belief_report_at_eval - y)^2` rounded
+  to four decimals. `bsr_won` uses `bsr_random_draw <= bsr_score`. Use the stored
+  `belief_bonus` for the amount paid. Zeroes and false values are retained.
+- Fixed-bonus sessions and unsettled sessions have blank BSR fields. On
+  `trials.csv` the two bonus amounts appear only on their selected main rounds.
+  A fixed forecast bonus belongs to the session. Check `completed_at` before
+  treating any configured base pay as settled. All monetary fields are in USD.
+
+`net_signals_b` counts B minus A. `relative_signal_cost` divides the fee by the
+stake (0.02 for both current stake levels). `choice_report_mismatch` is blank at
+a 50/50 report. Use `is_practice` to exclude practice data. Archive the raw
+CSVs privately because they include external identifiers and hidden outcomes.
+Use a CSV parser for fields containing JSON and load IDs as strings.
+
+Run `npm run build` followed by `python3 tests/test_csv_export.py -v` to test the
+protected download routes against synthetic records and a paginated local REST fixture.

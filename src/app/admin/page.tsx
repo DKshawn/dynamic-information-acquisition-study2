@@ -2,13 +2,21 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ParticipantRecord, RecordedTrialEvent, SavedTrialRecord } from "@/types/experiment";
+import { Download } from "lucide-react";
+import type { RecordedTrialEvent } from "@/types/experiment";
+import type { listInspectorData } from "@/lib/storage";
 
-interface ExportPayload {
-  storageMode: "supabase" | "local_preview";
-  participants: ParticipantRecord[];
-  trials: SavedTrialRecord[];
-}
+type ExportPayload = Awaited<ReturnType<typeof listInspectorData>>;
+
+const csvFiles = [
+  ["participants", "Session, bonuses, BSR trial, time, report, score and draw"],
+  ["trials", "Saved rounds, conditions, choices and bonus selections"],
+  ["trial_events", "Starts, interruptions, choices and saves, including unfinished attempts"],
+  ["trial_schedule", "All assigned rounds, including rounds never started"],
+  ["signals", "One row per signal shown, with arrival time and posterior"],
+  ["slider_events", "Every drag, movement and release in recorded order"],
+  ["committed_revisions", "Changes to the effective forecast, with time and signal step"],
+] as const;
 
 export default function AdminPage() {
   const [tokenInput, setTokenInput] = useState<string>("");
@@ -25,7 +33,7 @@ export default function AdminPage() {
     setError(null);
     setEventError(null);
     try {
-      const res = await fetch("/api/export", { cache: "no-store" });
+      const res = await fetch("/api/export?view=inspector", { cache: "no-store" });
       if (res.status === 401) {
         setNeedsAuth(true);
         setData(null);
@@ -123,7 +131,7 @@ export default function AdminPage() {
           >
             ← Back to Study
           </Link>
-          {!needsAuth && (
+          {data && !needsAuth && (
             <>
               <button
                 type="button"
@@ -132,18 +140,6 @@ export default function AdminPage() {
               >
                 Refresh
               </button>
-              <a
-                href="/api/export?format=csv&table=participants"
-                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-              >
-                Download participants.csv
-              </a>
-              <a
-                href="/api/export?format=csv&table=trials"
-                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
-              >
-                Download trials.csv
-              </a>
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -219,21 +215,42 @@ export default function AdminPage() {
                 Saved Trials (Practice + Main)
               </p>
               <p className="text-2xl font-extrabold text-slate-900">
-                {data.trials.length}
+                {data.trialCount}
               </p>
             </div>
           </div>
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-base font-bold text-slate-900">Recent Trial Events</h2>
-              <a
-                href="/api/export?format=csv&table=trial_events"
-                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-              >
-                Download trial_events.csv
-              </a>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">CSV downloads</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Each download includes all available records. The 30-row preview limit applies only to this page.
+              </p>
             </div>
+            <div className="grid gap-2 md:grid-cols-2">
+              {csvFiles.map(([name, detail]) => (
+                <a
+                  key={name}
+                  href={`/api/export?format=csv&table=${name}`}
+                  aria-label={`Download ${name}.csv`}
+                  className="flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-2.5 hover:border-indigo-400 hover:bg-indigo-50 focus-visible:outline-indigo-600"
+                >
+                  <Download className="shrink-0 text-indigo-700" size={18} aria-hidden="true" />
+                  <span>
+                    <span className="block text-sm font-semibold text-indigo-800">{name}.csv</span>
+                    <span className="block text-xs text-slate-600">{detail}</span>
+                  </span>
+                </a>
+              ))}
+            </div>
+            <p className="text-xs text-slate-600">
+              Forecasts and posteriors refer to Card B. Elapsed times are in milliseconds. Payouts are in USD.
+              BSR fields are blank for fixed bonuses and unsettled sessions.
+            </p>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+            <h2 className="text-base font-bold text-slate-900">Recent Trial Events</h2>
             {eventError ? (
               <p className="text-sm text-red-700">{eventError}</p>
             ) : trialEvents.length === 0 ? (
@@ -313,12 +330,12 @@ export default function AdminPage() {
                         )}
                       </td>
                       <td className="py-2 pr-3 font-semibold">
-                        {p.payoutSummary
+                        {p.totalPay != null
                           ? p.language === "ja"
-                            ? `$${p.payoutSummary.totalPay.toFixed(2)} (¥${Math.round(
-                                p.payoutSummary.totalPay * 150
+                            ? `$${p.totalPay.toFixed(2)} (¥${Math.round(
+                                p.totalPay * 150
                               ).toLocaleString("en-US")})`
-                            : `$${p.payoutSummary.totalPay.toFixed(2)}`
+                            : `$${p.totalPay.toFixed(2)}`
                           : "—"}
                       </td>
                     </tr>
@@ -356,34 +373,31 @@ export default function AdminPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {data.trials
-                    .slice(-30)
-                    .reverse()
-                    .map((t, idx) => (
-                      <tr key={`${t.participantId}-${t.isPractice}-${t.trialIndex}-${idx}`}>
-                        <td className="py-2 pr-3">
-                          {t.isPractice ? `P${t.trialIndex}` : `M${t.trialIndex}`}
-                        </td>
-                        <td className="py-2 pr-3 font-mono">
-                          {t.conditionId} (Set {t.repSet})
-                        </td>
-                        <td className="py-2 pr-3">{t.supplyMode}</td>
-                        <td className="py-2 pr-3">{t.priorB.toFixed(2)}</td>
-                        <td className="py-2 pr-3">${t.stakeAmount.toFixed(2)}</td>
-                        <td className="py-2 pr-3">{t.signalsObservedCount}</td>
-                        <td className="py-2 pr-3">{t.committedRevisions.length}</td>
-                        <td className="py-2 pr-3">
-                          {Math.round(t.finalReport * 100)}%
-                        </td>
-                        <td className="py-2 pr-3">
-                          {t.chosenCard} / {t.trueState}{" "}
-                          {t.isCorrect ? "✓" : "✗"}
-                        </td>
-                        <td className="py-2 pr-3">
-                          {(t.stoppingTimeMs / 1000).toFixed(2)}
-                        </td>
-                      </tr>
-                    ))}
+                  {data.trials.map((t, idx) => (
+                    <tr key={`${t.participantId}-${t.isPractice}-${t.trialIndex}-${idx}`}>
+                      <td className="py-2 pr-3">
+                        {t.isPractice ? `P${t.trialIndex}` : `M${t.trialIndex}`}
+                      </td>
+                      <td className="py-2 pr-3 font-mono">
+                        {t.conditionId} (Set {t.repSet})
+                      </td>
+                      <td className="py-2 pr-3">{t.supplyMode}</td>
+                      <td className="py-2 pr-3">{t.priorB.toFixed(2)}</td>
+                      <td className="py-2 pr-3">${t.stakeAmount.toFixed(2)}</td>
+                      <td className="py-2 pr-3">{t.signalsObservedCount}</td>
+                      <td className="py-2 pr-3">{t.revisionCount}</td>
+                      <td className="py-2 pr-3">
+                        {Math.round(t.finalReport * 100)}%
+                      </td>
+                      <td className="py-2 pr-3">
+                        {t.chosenCard} / {t.trueState}{" "}
+                        {t.isCorrect ? "✓" : "✗"}
+                      </td>
+                      <td className="py-2 pr-3">
+                        {(t.stoppingTimeMs / 1000).toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
                   {data.trials.length === 0 && (
                     <tr>
                       <td colSpan={10} className="py-4 text-center text-slate-400">

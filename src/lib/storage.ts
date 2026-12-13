@@ -318,39 +318,64 @@ export async function saveTrialEvents({ events, ...attempt }: TrialEventBatch): 
   }));
 }
 
-export async function listTrialEvents(limit?: number): Promise<RecordedTrialEvent[]> {
-  if (isSupabaseConfigured()) {
-    const sb = getSupabaseAdmin();
-    const events: RecordedTrialEvent[] = [];
-    let beforeId: number | undefined;
-    while (limit === undefined || events.length < limit) {
-      const size = limit === undefined ? 500 : Math.min(500, limit - events.length);
-      let query = sb.from("trial_events").select("*").order("id", { ascending: false }).limit(size);
-      if (beforeId !== undefined) query = query.lt("id", beforeId);
-      const { data, error } = await query;
-      if (error) throw new Error(`Supabase list trial events failed: ${error.message}`);
-      if (!data?.length) break;
-      for (const row of data) {
-        events.push({
-          participantId: row.participant_id,
-          trialIndex: row.trial_index,
-          isPractice: row.is_practice,
-          attemptId: row.attempt_id,
-          sequence: row.sequence,
-          eventType: row.event_type,
-          elapsedTimeMs: row.elapsed_time_ms,
-          activeTimeMs: row.active_time_ms,
-          signalStep: row.signal_step,
-          card: row.card ?? undefined,
-          pagePersisted: row.page_persisted ?? undefined,
-          receivedAt: row.received_at,
-        });
-      }
-      beforeId = data[data.length - 1].id;
+// Cursor pagination keeps large exports independent of the REST row limit.
+// A short page may be a server cap. Only an empty page marks the end.
+const participantSummaryColumns = "id,external_id,platform,language,belief_incentive_arm,quiz_attempts,created_at,completed_at,payout_summary";
+
+async function* databaseRows(
+  table: "participants" | "trials" | "trial_events",
+  limit?: number,
+  projection: "all" | "summary" = "all",
+) {
+  const sb = getSupabaseAdmin();
+  const newestFirst = table === "trial_events";
+  let cursor: string | number | undefined;
+  let remaining = limit ?? Infinity;
+  while (remaining > 0) {
+    const source = sb.from(table);
+    const select = projection === "summary" ? source.select(participantSummaryColumns) : source.select("*");
+    let query = select.order("id", { ascending: !newestFirst })
+      .limit(Math.min(remaining, table === "trial_events" ? 500 : 150));
+    if (cursor !== undefined) {
+      query = newestFirst ? query.lt("id", cursor) : query.gt("id", cursor);
     }
-    return events;
+    const { data, error } = await query;
+    if (error) throw new Error(`Supabase export of ${table} failed: ${error.message}`);
+    if (!data?.length) return;
+    const next = data[data.length - 1].id;
+    if (next == null || next === cursor) throw new Error(`Invalid ${table} export cursor`);
+    cursor = next;
+    remaining -= data.length;
+    yield* data;
+  }
+}
+
+export async function* exportTrialEvents(limit?: number): AsyncGenerator<RecordedTrialEvent> {
+  if (isSupabaseConfigured()) {
+    for await (const row of databaseRows("trial_events", limit)) {
+      yield {
+        id: row.id,
+        participantId: row.participant_id,
+        trialIndex: row.trial_index,
+        isPractice: row.is_practice,
+        attemptId: row.attempt_id,
+        sequence: row.sequence,
+        eventType: row.event_type,
+        elapsedTimeMs: row.elapsed_time_ms,
+        activeTimeMs: row.active_time_ms,
+        signalStep: row.signal_step,
+        card: row.card ?? undefined,
+        pagePersisted: row.page_persisted ?? undefined,
+        receivedAt: row.received_at,
+      };
+    }
+    return;
   }
 
+  yield* await localTrialEvents(limit);
+}
+
+async function localTrialEvents(limit?: number): Promise<RecordedTrialEvent[]> {
   let files: string[];
   try {
     files = await fs.readdir(LOCAL_TRIAL_EVENTS_DIR);
@@ -373,56 +398,141 @@ export async function listTrialEvents(limit?: number): Promise<RecordedTrialEven
     .slice(0, limit ?? events.length);
 }
 
-export async function listAllExportData(): Promise<{
-  storageMode: "supabase" | "local_preview";
-  participants: ParticipantRecord[];
-  trials: SavedTrialRecord[];
-}> {
-  if (isSupabaseConfigured()) {
-    const sb = getSupabaseAdmin();
-    const [{ data: pData, error: pErr }, { data: tData, error: tErr }] = await Promise.all([
-      sb.from("participants").select("*").order("created_at", { ascending: false }),
-      sb.from("trials").select("*").order("created_at", { ascending: true }),
-    ]);
-    if (pErr) throw new Error(pErr.message);
-    if (tErr) throw new Error(tErr.message);
-    return {
-      storageMode: "supabase",
-      participants: (pData ?? []).map(mapParticipantRow),
-      trials: (tData ?? []).map(mapTrialRow),
+// Supabase stores these columns separately from the nested settlement.
+export type ExportParticipant = ParticipantRecord & {
+  choiceBonusTrialIndex?: number | null;
+  beliefBonusTrialIndex?: number | null;
+  basePay?: number;
+  choiceBonus?: number | null;
+  beliefBonus?: number | null;
+  totalPay?: number | null;
+};
+
+type ParticipantSummary = Pick<ParticipantRecord,
+  "id" | "externalId" | "platform" | "language" | "beliefIncentiveArm" |
+  "quizAttempts" | "createdAt" | "completedAt" | "payoutSummary"
+>;
+
+export async function* participantSummaries(): AsyncGenerator<ParticipantSummary> {
+  if (!isSupabaseConfigured()) {
+    yield* await readLocalJson<ParticipantRecord[]>(LOCAL_PARTICIPANTS_FILE, []);
+    return;
+  }
+  for await (const row of databaseRows("participants", undefined, "summary")) {
+    yield mapParticipantSummary(row);
+  }
+}
+
+export async function* exportParticipants(): AsyncGenerator<ExportParticipant> {
+  if (!isSupabaseConfigured()) {
+    yield* await readLocalJson<ParticipantRecord[]>(LOCAL_PARTICIPANTS_FILE, []);
+    return;
+  }
+  for await (const row of databaseRows("participants")) {
+    yield {
+      ...mapParticipantRow(row),
+      choiceBonusTrialIndex: row.choice_bonus_trial_index,
+      beliefBonusTrialIndex: row.belief_bonus_trial_index,
+      basePay: row.base_pay,
+      choiceBonus: row.choice_bonus,
+      beliefBonus: row.belief_bonus,
+      totalPay: row.total_pay,
     };
   }
+}
 
+export async function* exportTrials(): AsyncGenerator<SavedTrialRecord> {
+  if (!isSupabaseConfigured()) {
+    yield* await readLocalJson<SavedTrialRecord[]>(LOCAL_TRIALS_FILE, []);
+    return;
+  }
+  for await (const row of databaseRows("trials")) yield mapTrialRow(row);
+}
+
+async function collect<T>(source: AsyncIterable<T>) {
+  const records: T[] = [];
+  for await (const record of source) records.push(record);
+  return records;
+}
+
+export function listTrialEvents(limit?: number) {
+  return collect(exportTrialEvents(limit));
+}
+
+export async function listAllExportData() {
   const [participants, trials] = await Promise.all([
-    readLocalJson<ParticipantRecord[]>(LOCAL_PARTICIPANTS_FILE, []),
-    readLocalJson<SavedTrialRecord[]>(LOCAL_TRIALS_FILE, []),
+    collect(exportParticipants()), collect(exportTrials()),
   ]);
   return {
-    storageMode: "local_preview",
-    participants: participants.sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    ),
-    trials,
+    storageMode: isSupabaseConfigured() ? "supabase" : "local_preview",
+    participants: participants.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    trials: trials.sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+  };
+}
+
+// Keep the inspector small even when the full CSVs contain many MB of traces.
+export async function listInspectorData() {
+  const participants = [];
+  for await (const p of participantSummaries()) {
+    participants.push({
+      id: p.id, externalId: p.externalId, platform: p.platform, language: p.language,
+      beliefIncentiveArm: p.beliefIncentiveArm, quizAttempts: p.quizAttempts,
+      createdAt: p.createdAt, completedAt: p.completedAt, totalPay: p.payoutSummary?.totalPay,
+    });
+  }
+  let recent: SavedTrialRecord[];
+  let trialCount: number;
+  if (isSupabaseConfigured()) {
+    const { data, error, count } = await getSupabaseAdmin().from("trials")
+      .select("*", { count: "exact" })
+      .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(30);
+    if (error) throw new Error(error.message);
+    recent = (data ?? []).map(mapTrialRow);
+    trialCount = count ?? recent.length;
+  } else {
+    const trials = await collect(exportTrials());
+    trialCount = trials.length;
+    recent = trials.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 30);
+  }
+  return {
+    storageMode: isSupabaseConfigured() ? "supabase" : "local_preview",
+    participants: participants.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    trialCount,
+    trials: recent.map((t) => ({
+      participantId: t.participantId, isPractice: t.isPractice, trialIndex: t.trialIndex,
+      conditionId: t.conditionId, repSet: t.repSet, supplyMode: t.supplyMode,
+      priorB: t.priorB, stakeAmount: t.stakeAmount, signalsObservedCount: t.signalsObservedCount,
+      revisionCount: t.committedRevisions.length, finalReport: t.finalReport,
+      chosenCard: t.chosenCard, trueState: t.trueState, isCorrect: t.isCorrect,
+      stoppingTimeMs: t.stoppingTimeMs,
+    })),
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapParticipantSummary(row: any): ParticipantSummary {
+  return {
+    id: row.id,
+    externalId: row.external_id,
+    platform: row.platform,
+    language: (row.language === "ja" ? "ja" : "en"),
+    beliefIncentiveArm: row.belief_incentive_arm,
+    quizAttempts: row.quiz_attempts,
+    completedAt: row.completed_at,
+    payoutSummary: row.payout_summary,
+    createdAt: row.created_at,
   };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function mapParticipantRow(row: any): ParticipantRecord {
   return {
-    id: row.id,
-    externalId: row.external_id,
-    platform: row.platform,
-    language: (row.language === "ja" ? "ja" : "en"),
+    ...mapParticipantSummary(row),
     studyId: row.study_id,
     sessionId: row.session_id,
-    beliefIncentiveArm: row.belief_incentive_arm,
     prngSeed: row.prng_seed,
     trialSchedule: row.trial_schedule,
-    quizAttempts: row.quiz_attempts,
     consentAcceptedAt: row.consent_accepted_at,
-    completedAt: row.completed_at,
-    payoutSummary: row.payout_summary,
-    createdAt: row.created_at,
   };
 }
 
