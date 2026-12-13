@@ -65,8 +65,9 @@ each slider action. The local preview can have blank database-generated IDs.
   sequence through `t_ms <= belief_eval_time_ms`. The result is
   `belief_report_at_eval` (probability of B). For `y = 1` if `belief_trial_true_state`
   is B and 0 otherwise, `bsr_score` is `1 - (belief_report_at_eval - y)^2` rounded
-  to four decimals. `bsr_won` uses `bsr_random_draw <= bsr_score`. Use the stored
-  `belief_bonus` for the amount paid. Zeroes and false values are retained.
+  to four decimals. The draw ranges from 0.0000 to 0.9999 in steps of 0.0001.
+  `bsr_won` is true only when `bsr_random_draw < bsr_score`. Ties lose, including
+  a draw and score of zero. Use the stored `belief_bonus` for the amount paid.
 - Fixed-bonus sessions and unsettled sessions have blank BSR fields. On
   `trials.csv` the two bonus amounts appear only on their selected main rounds.
   A fixed forecast bonus belongs to the session. Check `completed_at` before

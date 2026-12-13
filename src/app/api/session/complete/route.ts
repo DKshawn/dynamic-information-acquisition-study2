@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
-import { computeBsrScore, getReportAtTime } from "@/lib/bayesian";
+import { computeBsrScore, getReportAtTime, isBsrWin } from "@/lib/bayesian";
 import {
   getParticipantById,
   getTrialsForParticipant,
@@ -77,8 +77,9 @@ export async function POST(req: NextRequest) {
         computeBsrScore(beliefReportAtEval, beliefPick.trueState).toFixed(4)
       );
       bsrRandomDraw = Number((crypto.randomInt(0, 10000) / 10000).toFixed(4));
-      beliefBonus =
-        bsrRandomDraw <= bsrScore ? EXPERIMENT_CONFIG.beliefBonusAmount : 0.0;
+      beliefBonus = isBsrWin(bsrRandomDraw, bsrScore)
+        ? EXPERIMENT_CONFIG.beliefBonusAmount
+        : 0;
     }
 
     const basePay = EXPERIMENT_CONFIG.basePay;

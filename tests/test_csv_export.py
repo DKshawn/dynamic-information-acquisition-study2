@@ -73,7 +73,7 @@ def seed():
     schedule = [dict(trialIndex=i, isPractice=False, signals=trial["signals_generated"], trueState="B")
                 for i in (1, 2)]
     for i, s in enumerate([payout, control, None, dict(payout, beliefEvalTimeMs=0,
-                          beliefReportAtEval=0, bsrScore=0, bsrRandomDraw=0, beliefBonus=2, totalPay=6.4)], 1):
+                          beliefReportAtEval=0, bsrScore=0, bsrRandomDraw=0)], 1):
         TABLES["participants"].append(dict(
             id=f"p{i}", external_id='参加者,"1"\n記録' if i == 1 else "=example",
             platform="lab", language="ja", study_id=None, session_id=None,
@@ -166,7 +166,22 @@ class Exports(unittest.TestCase):
         for row in (control, pending):
             self.assertEqual([row["bsr_won"], row["bsr_score"], row["belief_eval_time_ms"]], [""]*3)
         self.assertEqual([zero["belief_eval_time_ms"], zero["belief_report_at_eval"],
-                          zero["bsr_score"], zero["bsr_random_draw"], zero["bsr_won"]], ["0"]*4 + ["true"])
+                          zero["bsr_score"], zero["bsr_random_draw"], zero["bsr_won"],
+                          zero["belief_bonus"]], ["0"]*4 + ["false", "0"])
+
+    def test_bsr_draw_boundary(self):
+        participant = TABLES["participants"][0]
+        for draw, won in [(0.5099, True), (0.5100, False), (0.5101, False)]:
+            with self.subTest(draw=draw):
+                bonus = 2 if won else 0
+                participant.update(belief_bonus=bonus, total_pay=4.4 + bonus)
+                participant["payout_summary"].update(bsrRandomDraw=draw, beliefBonus=bonus, totalPay=4.4 + bonus)
+                for name in ("participants", "trials"):
+                    row = self.read(name)[0]
+                    self.assertEqual(row["bsr_score"], "0.51")
+                    self.assertEqual(row["bsr_random_draw"], str(draw))
+                    self.assertEqual(row["bsr_won"], str(won).lower())
+                    self.assertEqual(row["belief_bonus"], str(bonus))
 
     def test_trial_links(self):
         paid, practice, choice, control = self.read("trials")

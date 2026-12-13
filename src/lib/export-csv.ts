@@ -1,7 +1,7 @@
 import type {
   ParticipantRecord, PayoutSummary, SavedTrialRecord,
 } from "@/types/experiment";
-import { computeBayesianPosteriorB } from "@/lib/bayesian";
+import { computeBayesianPosteriorB, isBsrWin } from "@/lib/bayesian";
 import { exportParticipants, exportTrialEvents, exportTrials, participantSummaries } from "@/lib/storage";
 
 function csvCell(value: unknown): string {
@@ -55,9 +55,8 @@ function bsrFields(payout?: PayoutSummary | null) {
     beliefTrialTrueState: draw?.beliefTrialTrueState,
     bsrScore: draw?.bsrScore,
     bsrRandomDraw: draw?.bsrRandomDraw,
-    // Match the settlement's inclusive comparison, including a zero draw.
     bsrWon: draw?.bsrRandomDraw != null && draw.bsrScore != null
-      ? draw.bsrRandomDraw <= draw.bsrScore : null,
+      ? isBsrWin(draw.bsrRandomDraw, draw.bsrScore) : null,
   };
 }
 

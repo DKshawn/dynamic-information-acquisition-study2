@@ -74,6 +74,11 @@ export function computeBsrScore(reportB: number, trueState: CardOption): number 
   return Math.max(0, Math.min(1, 1 - err * err));
 }
 
+// Draws start at 0.0000 and end at 0.9999. Ties lose, including a zero score.
+export function isBsrWin(draw: number, score: number): boolean {
+  return draw < score;
+}
+
 /**
  * Find the active slider report at evaluation instant t* in [0, stoppingTimeMs].
  */

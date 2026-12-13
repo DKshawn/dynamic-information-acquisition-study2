@@ -78,13 +78,13 @@ export default function CompletionSummary({
             </span>
           </div>
           {payout.beliefIncentiveArm === "incentivized" &&
-            payout.bsrScore !== null && (
+            payout.bsrScore != null && payout.bsrRandomDraw != null && (
               <p className="text-xs text-slate-500">
                 {t.beliefBonusSub(
                   (payout.beliefEvalTimeMs! / 1000).toFixed(2),
                   Math.round((payout.beliefReportAtEval ?? 0) * 100),
-                  payout.bsrScore.toFixed(3),
-                  payout.bsrRandomDraw?.toFixed(3) ?? "0.000"
+                  payout.bsrScore.toFixed(4),
+                  payout.bsrRandomDraw.toFixed(4)
                 )}
               </p>
             )}
