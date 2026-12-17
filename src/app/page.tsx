@@ -291,6 +291,24 @@ function ExperimentContent() {
     return <SavingChoice lang={lang} />;
   }
 
+  if (previewGuide && searchParams.get("step") === "completion") {
+    return (
+      <main lang={lang} className="min-h-screen px-4 py-6">
+        <p className="mb-3 text-center text-sm font-semibold text-indigo-700">{t.instructions.preview}</p>
+        <CompletionSummary preview lang={lang} platform="prolific" participantId="PREVIEW" externalId="DEMO"
+          payout={{
+            basePay: EXPERIMENT_CONFIG.basePay, choiceTrialIndex: 10, choiceTrialChosenCard: "A",
+            choiceTrialTrueState: "A", choiceTrialCorrect: true, choiceTrialSignalsCount: 0,
+            choiceTrialStake: 6, choiceTrialSignalCostTotal: null, choiceBonus: 6,
+            beliefIncentiveArm: "no_incentive", beliefTrialIndex: null, beliefEvalTimeMs: null,
+            beliefReportAtEval: null, beliefTrialTrueState: null, bsrScore: null, bsrRandomDraw: null,
+            beliefBonus: 1, totalPay: EXPERIMENT_CONFIG.basePay + 7,
+          }}
+        />
+      </main>
+    );
+  }
+
   const inRound = phase === "practice" || phase === "main";
   const currentBlock = phase === "practice" ? practiceTrials : mainTrials;
 

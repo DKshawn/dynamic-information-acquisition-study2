@@ -12,6 +12,7 @@ interface CompletionSummaryProps {
   platform: PlatformSource;
   payout: PayoutSummary;
   completionUrl?: string;
+  preview?: boolean;
 }
 
 export default function CompletionSummary({
@@ -19,10 +20,10 @@ export default function CompletionSummary({
   participantId,
   externalId,
   platform,
-  payout, completionUrl,
+  payout, completionUrl, preview = false,
 }: CompletionSummaryProps) {
   const t = TRANSLATIONS[lang].completion;
-  const showProlificButton = platform === "prolific" && completionUrl;
+  const showProlificButton = platform === "prolific" && (completionUrl || preview);
 
   return (
     <div className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white p-8 shadow-sm space-y-6">
@@ -96,11 +97,19 @@ export default function CompletionSummary({
         </div>
       </div>
 
+      {platform === "prolific" && (payout.choiceBonus > 0 || payout.beliefBonus > 0) && (
+        <section className="rounded-xl bg-indigo-50 px-4 py-3 text-sm leading-6 text-indigo-950">
+          <h2 className="font-semibold">{pilotCopy[lang].bonusTimingTitle}</h2>
+          <p>{pilotCopy[lang].bonusTiming}</p>
+        </section>
+      )}
+
       {showProlificButton ? (
         <div className="pt-2 text-center">
           <p className="mb-3 text-slate-700">{pilotCopy[lang].saved}</p>
           <a
-            href={completionUrl}
+            href={preview ? undefined : completionUrl}
+            aria-disabled={preview || undefined}
             className="inline-block rounded-xl bg-emerald-600 px-6 py-3.5 text-base font-bold text-white hover:bg-emerald-700"
           >
             {t.returnProlific}

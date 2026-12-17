@@ -1,5 +1,7 @@
 export const pilotCopy = {
   en: {
+    bonusTimingTitle: "Bonus payment timing",
+    bonusTiming: "Bonus payments will be made through Prolific after the study is complete. Processing may take several weeks due to university administrative procedures.",
     tab: "If you close this tab, reopen the study from Prolific in the same browser on this computer.",
     busy: "This study is open in another tab. Close it and refresh this page to continue here.",
     link: "This link is incomplete. Please reopen the study from Prolific.",
@@ -19,6 +21,8 @@ export const pilotCopy = {
     saved: "Your results are saved. Return to Prolific to finish your submission.",
   },
   zh: {
+    bonusTimingTitle: "奖金发放时间",
+    bonusTiming: "研究结束后，我们会通过 Prolific 发放奖金。由于需要办理学校的审批手续，奖金发放可能需要几周时间。",
     tab: "如果误关页面，请在这台电脑上用同一个浏览器，从 Prolific 重新打开实验。",
     busy: "实验已在另一个标签页打开。要在这里继续，请关闭原标签页后刷新本页。",
     link: "链接不完整，请从 Prolific 重新打开实验。",
@@ -38,6 +42,8 @@ export const pilotCopy = {
     saved: "结果已保存。请点击下方按钮，返回 Prolific 完成提交。",
   },
   ja: {
+    bonusTimingTitle: "ボーナスのお支払い時期",
+    bonusTiming: "研究終了後、Prolific を通じてボーナスをお支払いします。大学の事務手続きのため、お支払いまでに数週間かかる場合があります。",
     tab: "タブを閉じてしまった場合は、同じパソコンの同じブラウザで、Prolific から実験を開き直してください。",
     busy: "別のタブで実験が開いています。こちらで続けるには、元のタブを閉じてこのページを更新してください。",
     link: "リンクが不完全です。Prolific から実験を開き直してください。",
