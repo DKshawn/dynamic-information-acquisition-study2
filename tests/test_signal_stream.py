@@ -74,10 +74,9 @@ class SignalStream(unittest.TestCase):
         self.assertEqual(self.post("session/start", **self.entry)["participantId"], self.pid)
         return session
 
-    def pass_quiz(self, session):
-        inc = session["beliefIncentiveArm"] == "incentivized"
-        for seq, (q, a) in enumerate([("q1", 2), ("q1", 1), ("tilt", 0), ("q2", 2),
-                                    ("q3", 0), ("q4", 1), ("q5_inc", 1) if inc else ("q5_noinc", 0)], 1):
+    def pass_quiz(self):
+        for seq, (q, a) in enumerate([("bag_mix", 2), ("bag_mix", 1), ("replacement", 0), ("q2", 2),
+                                    ("prize_drop", 0), ("q4", 1), ("slider_meaning", 1)], 1):
             body = dict(participantId=self.pid, sequence=seq, question=q, answer=a)
             res = self.post("session/quiz", **body)
             self.assertEqual(res["correct"], seq != 1)
@@ -104,8 +103,8 @@ class SignalStream(unittest.TestCase):
         trial = self.empty(t)
         self.reject(409, "session/start", externalId="VALIDATE")
         self.reject(409, "trial/save", **trial)
-        self.reject(409, "session/quiz", participantId=self.pid, sequence=1, question="q3", answer=0)
-        self.pass_quiz(s)
+        self.reject(409, "session/quiz", participantId=self.pid, sequence=1, question="prize_drop", answer=0)
+        self.pass_quiz()
         self.reject(409, "trial/save", **dict(trial, isPractice=False))
         self.reject(409, "trial/signals", **dict(self.key(t), isPractice=False), offset=0)
         self.reject(400, "trial/save", **dict(trial, finalReport=.72))
@@ -128,6 +127,18 @@ class SignalStream(unittest.TestCase):
         self.assertEqual(exported["signal_shown"]["viewport_width"], "1280")
         person = self.export("participants")[0]
         self.assertTrue(person["quiz_passed_at"])
+        self.assertEqual(person["bag_mix_first_answer"], "3")
+        self.assertEqual(person["bag_mix_responses"], "2")
+        self.assertEqual(person["replacement_first_answer"], "1")
+        self.assertEqual(person["replacement_responses"], "1")
+        self.assertEqual(person["q1_first_answer"], "")
+        self.assertEqual(person["tilt_first_answer"], "")
+        self.assertEqual(person["prize_drop_first_answer"], "1")
+        self.assertEqual(person["q3_first_answer"], "")
+        self.assertEqual(person["slider_meaning_first_answer"], "2")
+        self.assertEqual(person["slider_meaning_responses"], "1")
+        self.assertEqual(person["q5_inc_first_answer"], "")
+        self.assertEqual(person["q5_noinc_first_answer"], "")
         self.assertEqual(len(json.loads(person["quiz_responses"])), 7)
         self.assertEqual(person["quiz_errors"],"1")
         for _ in range(4):
@@ -137,7 +148,7 @@ class SignalStream(unittest.TestCase):
 
     def test_sampling_continues_after_rounding_to_zero(self):
         session = self.start("long-sample")
-        self.pass_quiz(session)
+        self.pass_quiz()
         key = dict(participantId=session["participantId"], isPractice=True, trialIndex=3)
         trial = session["trial"]
         for _ in range(2):
@@ -156,7 +167,7 @@ class SignalStream(unittest.TestCase):
 
     def test_unbounded_round_and_settlement(self):
         session = self.start("synthetic", "ja")
-        self.pass_quiz(session)
+        self.pass_quiz()
         person = session["participantId"]
         menu = {"lower": [3, 6], "higher": [6, 12]}[session["stakeArm"]]
         self.assertNotIn("prngSeed", session)

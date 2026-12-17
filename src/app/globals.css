@@ -320,6 +320,16 @@ input[type="range"].belief-slider::-moz-range-thumb:active {
 }
 
 /* Formal experiment screen preview below each comprehension quiz card. */
+.quiz-stage [data-tour="choice"],
+.quiz-stage .forecast-scale {
+  filter: grayscale(1);
+}
+
+.quiz-stage .signal-grid:empty,
+.quiz-stage .signal-grid + div:empty {
+  display: none;
+}
+
 .quiz-stage .trial-board {
   --trial-gap: 10px;
   --panel-y: 10px;

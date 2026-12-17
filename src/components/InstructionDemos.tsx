@@ -119,9 +119,9 @@ function SignalStep({
 function exampleHint(lang: Lang, countA: number) {
   const b = 10 - countA;
   return {
-    zh: ["还是刚才那一局", `上方的 ${countA} 张 A 和 ${b} 张 B 表示抽牌前的概率。刚才抽出的球，按原来的顺序排在信号栏里。请结合两者判断隐藏卡是 A 还是 B。`],
-    en: ["The same example on screen", `The ${countA} A cards and ${b} B cards show the starting odds. The balls are now signals, in the order drawn. Use both to judge which card is hidden.`],
-    ja: ["さっきの例を画面で見ると", `上の A ${countA}枚と B ${b}枚が最初の確率を表します。引いた玉は順番にシグナル欄に並びます。両方を手がかりに当たりを予想します。`],
+    zh: ["还是刚才那一轮", `刚才那套牌里有 ${countA} 张 A、${b} 张 B，所以抽到 A 的机会是 ${countA * 10}%，抽到 B 的机会是 ${b * 10}%。刚才抽出的球按顺序排在信号栏里。`],
+    en: ["The same example on screen", `The deck had ${countA} A cards and ${b} B cards, so the chance of drawing A was ${countA * 10}% and B was ${b * 10}%. The balls appear below in the order drawn.`],
+    ja: ["さっきの例を画面で見ると", `先ほどのデッキは A が${countA}枚、B が${b}枚。引く確率は A が${countA * 10}%、B が${b * 10}%です。引いた玉は順番にシグナル欄に並びます。`],
   }[lang];
 }
 
@@ -384,16 +384,11 @@ export function RoundGuide({ lang, beliefIncentiveArm, stakeArm, stage, onStep }
               )}
               <h2 id="tour-tip-title" className="text-lg font-bold leading-snug text-slate-950">{hint?.[0] ?? t.tips[focus][0]}</h2>
             </header>
-            <p className="mt-1.5 text-[15px] leading-6 text-slate-700">{hint ? hint[1] : focus === "signals" ? studyCopy[lang].reading
-              : focus === "signals-switch" ? studyCopy[lang].switchHint
-              : focus === "forecast" ? studyCopy[lang].guideClick : t.tips[focus][1]}</p>
+            <p className="mt-1.5 text-[15px] leading-6 text-slate-700">{hint?.[1] ?? t.tips[focus][1]}</p>
             {guided && focus === "forecast-bonus" && (
               <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold leading-5 text-emerald-950">
-                <strong className="mr-1.5 text-emerald-900">
-                  {incentivized ? t.incTitle : t.flatTitle}:
-                </strong>
                 {incentivized
-                  ? studyCopy[lang].pay + " " + money(config.beliefBonusAmount)
+                  ? studyCopy[lang].pay(money(config.beliefBonusAmount))
                   : t.flatRule(money(config.noIncentiveFlatBonus))}
               </div>
             )}

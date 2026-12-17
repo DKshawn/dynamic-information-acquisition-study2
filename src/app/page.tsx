@@ -4,7 +4,7 @@ import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
 import { studyCopy } from "@/lib/study-copy";
-import { cached, pendingKey, postJson, remember, type Pending } from "@/lib/client-session";
+import { cached, journalKey, pendingKey, postJson, remember, type Pending } from "@/lib/client-session";
 import { generateTrialPlan } from "@/lib/bayesian";
 import { formatMoney, Lang, parseLang, TRANSLATIONS } from "@/lib/i18n";
 import {
@@ -20,6 +20,7 @@ import CompletionSummary from "@/components/CompletionSummary";
 type Phase =
   | "welcome"
   | "instructions"
+  | "practice_intro"
   | "practice"
   | "practice_done"
   | "main"
@@ -165,7 +166,9 @@ function ExperimentContent() {
       if (!current) return await settle(id);
       setRounds([{ trial: current, participantId: id }]);
       if (!data.quizPassed) setPhase("instructions");
-      else if (current.isPractice) setPhase("practice");
+      else if (current.isPractice) setPhase(current.trialIndex === 1 && !pending &&
+        !cached(journalKey(id, current)) && !cached("dia:practice:" + id)
+        ? "practice_intro" : "practice");
       else setPhase(current.trialIndex === 1 && !pending && !cached("dia:main:" + id)
         ? "practice_done" : "main");
     } catch {
@@ -224,6 +227,14 @@ function ExperimentContent() {
     setRounds([{ participantId, trial: next }]);
     if (phase === "practice" && !next.isPractice) setPhase("practice_done");
   };
+
+  const enteringPractice = phase === "practice_intro";
+  const transitionHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (phase !== "practice_intro" && phase !== "practice_done") return;
+    window.scrollTo(0, 0);
+    transitionHeading.current?.focus({ preventScroll: true });
+  }, [phase]);
 
   const inRound = phase === "practice" || phase === "main";
   const currentBlock = phase === "practice" ? practiceTrials : mainTrials;
@@ -345,7 +356,7 @@ function ExperimentContent() {
           stakeArm={practiceTrials[0]?.trial.stakeArm ?? "lower"}
           initial={responses}
           onAnswer={handleAnswer}
-          onComplete={() => { setCurrentIdx(0); setPhase("practice"); }}
+          onComplete={() => { setCurrentIdx(0); setPhase("practice_intro"); }}
         />
       )}
 
@@ -363,40 +374,37 @@ function ExperimentContent() {
         />
       )}
 
-      {phase === "practice_done" && (
-        <div className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-8 shadow-sm space-y-6">
-          <div className="space-y-2 text-center border-b border-slate-100 pb-5">
-            <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold uppercase tracking-wider text-emerald-800">
-              {t.practiceTransition.badge}
-            </span>
-            <h2 className="text-2xl font-extrabold text-slate-900">
-              {t.practiceTransition.title}
-            </h2>
+      {(enteringPractice || phase === "practice_done") && (
+        <section aria-labelledby="next-stage" className="mx-auto mt-8 max-w-2xl space-y-6 rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm sm:p-8">
+          <span className="inline-block rounded-full bg-emerald-100 px-4 py-1.5 text-sm font-bold text-emerald-800">
+            ✓ {enteringPractice ? t.practiceIntro.badge : t.practiceTransition.badge}
+          </span>
+          <h2 id="next-stage" ref={transitionHeading} tabIndex={-1}
+            className="text-balance text-3xl font-extrabold text-slate-900 outline-none">
+            {enteringPractice ? t.practiceIntro.title(counts.practice) : t.practiceTransition.title}
+          </h2>
+          <div className={`rounded-xl border p-4 text-lg font-semibold leading-7 ${enteringPractice
+            ? "border-amber-200 bg-amber-50 text-amber-950"
+            : "border-emerald-200 bg-emerald-50 text-emerald-950"}`}>
+            {enteringPractice ? t.practiceIntro.notice
+              : previewGuide ? t.instructions.preview : t.practiceTransition.bullet1}
           </div>
-
-          <div className="text-base leading-relaxed text-slate-700">
-            <p>{t.practiceTransition.body1(counts.main)}</p>
-          </div>
-
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-base text-emerald-950">
-            <div className="flex items-start gap-2">
-              <span className="font-extrabold text-emerald-700">✓</span>
-              <span>{previewGuide ? t.instructions.preview : t.practiceTransition.bullet1}</span>
-            </div>
-          </div>
-
+          <p className="text-balance text-base leading-7 text-slate-700">
+            {enteringPractice ? t.practiceIntro.body(counts.main) : t.practiceTransition.body1(counts.main)}
+          </p>
           <button
             type="button"
             onClick={() => {
               setCurrentIdx(0);
-              if (participantId) remember("dia:main:" + participantId, true);
-              setPhase("main");
+              const next = enteringPractice ? "practice" : "main";
+              if (participantId) remember(`dia:${next}:${participantId}`, true);
+              setPhase(next);
             }}
-            className="w-full rounded-xl bg-slate-900 px-6 py-4 text-lg font-bold text-white hover:bg-slate-800 cursor-pointer"
+            className="w-full cursor-pointer rounded-xl bg-slate-900 px-6 py-4 text-lg font-bold text-white hover:bg-slate-800"
           >
-            {t.practiceTransition.startMainBtn}
+            {enteringPractice ? t.practiceIntro.button : t.practiceTransition.startMainBtn}
           </button>
-        </div>
+        </section>
       )}
 
       {phase === "complete" && previewGuide && (

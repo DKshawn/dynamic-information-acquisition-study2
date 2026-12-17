@@ -1,10 +1,9 @@
-import type { BeliefIncentiveArm, ParticipantRecord, PlannedTrial, SavedTrialRecord } from "@/types/experiment";
+import type { ParticipantRecord, PlannedTrial, SavedTrialRecord } from "@/types/experiment";
 
 export const studyVersion = "study2-v2";
-export function quizKey(arm: BeliefIncentiveArm) {
-  return { q1: 1, tilt: 0, q2: 2, q3: 0, q4: 1,
-    ...(arm === "incentivized" ? { q5_inc: 1 } : { q5_noinc: 0 }) };
-}
+export const quizKey = {
+  bag_mix: 1, replacement: 0, q2: 2, prize_drop: 0, q4: 1, slider_meaning: 1,
+} as const;
 
 export function visibleTrial(t?: PlannedTrial) {
   if (!t) return null;

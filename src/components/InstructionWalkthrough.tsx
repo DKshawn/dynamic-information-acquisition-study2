@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Eye } from "lucide-react";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
 import { Lang, TRANSLATIONS } from "@/lib/i18n";
-import type { BeliefIncentiveArm, ClientTrial, ObservedSignalEvent, StakeArm, SupplyMode } from "@/types/experiment";
+import type { BeliefIncentiveArm, ClientTrial, StakeArm } from "@/types/experiment";
 import { RoundGuide } from "./InstructionDemos";
+import { quizKey } from "@/lib/session";
 import { studyCopy } from "@/lib/study-copy";
 import type { QuizResponse } from "@/types/experiment";
 import TrialRunner, { type QuizSnapshot } from "./TrialRunner";
@@ -20,15 +21,7 @@ interface InstructionWalkthroughProps {
 }
 
 type Answers = Record<string, number>;
-type QuizId = "tilt" | "q1" | "q2" | "q3" | "q4" | "q5_inc" | "q5_noinc";
-
-function makeQuizSignals(seq: ("A" | "B")[]): ObservedSignalEvent[] {
-  return seq.map((signal, idx) => ({
-    step: idx + 1,
-    signal,
-    arrivedAtMs: (idx + 1) * 1000,
-  }));
-}
+type QuizId = keyof typeof quizKey;
 
 function QuestionScreenPreview({
   id,
@@ -42,7 +35,6 @@ function QuestionScreenPreview({
   stakeArm: StakeArm;
 }) {
   const stakeAmount = EXPERIMENT_CONFIG.stakeMenus[stakeArm].high;
-  const supplyMode: SupplyMode = id === "q3" ? "slow" : "fast";
   const trial: ClientTrial = {
     trialIndex: 1,
     isPractice: false,
@@ -51,8 +43,8 @@ function QuestionScreenPreview({
     priorStrength: id === "q2" ? 0.8 : 0.5,
     priorB: id === "q2" ? 0.8 : 0.5,
     favoredCard: id === "q2" ? "B" : "none",
-    supplyMode,
-    refreshIntervalMs: EXPERIMENT_CONFIG.supplyModes[supplyMode].refreshIntervalMs,
+    supplyMode: "fast",
+    refreshIntervalMs: EXPERIMENT_CONFIG.supplyModes.fast.refreshIntervalMs,
     signalDiagnosticity: EXPERIMENT_CONFIG.signalDiagnosticity,
     stakeArm,
     stakeLevel: "high",
@@ -62,44 +54,14 @@ function QuestionScreenPreview({
     signals: [],
   };
 
-  const snapshot: QuizSnapshot =
-    id === "q1"
-      ? {
-          signals: makeQuizSignals(["B", "A", "B", "B", "A"]),
-          sliderPercent: 50,
-          remainingSec: "0.6",
-          progressPct: 40,
-        }
-      : id === "q2"
-        ? {
-            signals: [],
-            sliderPercent: 80,
-            remainingSec: "0.8",
-            progressPct: 20,
-          }
-        : id === "q3"
-          ? {
-              signals: makeQuizSignals(["A", "B"]),
-              sliderPercent: 50,
-              remainingSec: "3.2",
-              progressPct: 20,
-            }
-          : id === "q4"
-            ? {
-                signals: makeQuizSignals(["A"]),
-                sliderPercent: 50,
-                remainingSec: "0.7",
-                progressPct: 30,
-              }
-            : {
-                signals: makeQuizSignals(["B", "B"]),
-                sliderPercent: 70,
-                remainingSec: "0.6",
-                progressPct: 40,
-              };
+  // Keep the bar at its starting position.
+  const snapshot: QuizSnapshot = {
+    signals: [],
+    sliderPercent: Math.round(trial.priorB * 100),
+  };
 
   return (
-    <div inert className="quiz-stage mt-4">
+    <div inert className="quiz-stage pointer-events-none px-3 pb-3">
       <TrialRunner
         key={id}
         lang={lang}
@@ -119,19 +81,11 @@ export default function InstructionWalkthrough({
   lang, beliefIncentiveArm, stakeArm, initial = [], onAnswer, onComplete,
 }: InstructionWalkthroughProps) {
   const t = TRANSLATIONS[lang].instructions;
-  const incentivized = beliefIncentiveArm === "incentivized";
   const copy = studyCopy[lang];
   const heading = useRef<HTMLHeadingElement>(null);
-  const questions: { id: QuizId; item: { q: string; opts: string[]; explanation: string }; correct: number }[] = [
-    { id: "q1", item: t.questions.q1, correct: 1 },
-    { id: "tilt", item: copy.tilt, correct: 0 },
-    { id: "q2", item: t.questions.q2, correct: 2 },
-    { id: "q3", item: t.questions.q3, correct: 0 },
-    { id: "q4", item: t.questions.q4, correct: 1 },
-    incentivized
-      ? { id: "q5_inc", item: copy.bonus, correct: 1 }
-      : { id: "q5_noinc", item: t.questions.q5_noinc, correct: 0 },
-  ];
+  const questions = (Object.keys(quizKey) as QuizId[]).map(id => ({
+    id, item: t.questions[id], correct: quizKey[id],
+  }));
   const restored = Object.fromEntries(initial.map(r => [r.question, r.answer]));
   const [step, setStep] = useState(initial.length ? 3 : 0);
   const [quizIndex, setQuizIndex] = useState(Math.max(0, questions.findIndex(q => restored[q.id] !== q.correct)));
@@ -242,13 +196,6 @@ export default function InstructionWalkthrough({
                     <legend className="mb-2.5 text-base font-bold leading-6 text-slate-900 sm:text-lg">
                       <span className="mr-2 text-indigo-700">{quizIndex + 1}.</span>{item.q}
                     </legend>
-                    {(id === "q1" || id === "tilt") && (
-                      <div className="mb-3 flex items-center gap-2 rounded-lg bg-slate-50 p-2">
-                        <span className="mr-1 text-sm font-semibold">{TRANSLATIONS[lang].trial.signalsTitle}</span>
-                        {(id === "q1" ? ["B","A","B","B","A"] : ["A"]).map((letter,i) =>
-                          <span key={i} className={`grid size-8 place-items-center rounded-full text-base font-bold text-white ${letter === "A" ? "bg-blue-700" : "bg-red-700"}`}>{letter}</span>)}
-                      </div>
-                    )}
                     <div className="grid gap-2.5 sm:grid-cols-3">
                       {item.opts.map((opt, index) => (
                         <label key={index} className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border px-3.5 py-2 text-[15px] leading-5 ${
@@ -296,7 +243,7 @@ export default function InstructionWalkthrough({
                 {failed ? copy.retry : quizIndex < questions.length - 1
                   ? t.next
                   : submitting
-                    ? t.startingPracticeBtn
+                    ? t.checkingAnswersBtn
                     : t.submitQuizBtn}
                 <ArrowRight size={16} />
               </button>
@@ -304,9 +251,15 @@ export default function InstructionWalkthrough({
           </>
         )}
       </div>
-      {step === 3 && currentQ.id !== "tilt" && (
-        <section key={currentQ.id} className="mx-auto mt-3 max-w-[1104px]">
-          <h2 className="text-sm font-semibold text-slate-700">{copy.example}</h2>
+      {step === 3 && (
+        <section key={currentQ.id} aria-labelledby="quiz-example"
+          className="mx-auto mt-6 max-w-[1104px] rounded-2xl border-2 border-dashed border-slate-300 bg-slate-100">
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-3 py-3 text-center">
+            <h2 id="quiz-example" className="inline-flex items-center gap-2 text-base font-bold text-slate-800">
+              <Eye size={19} aria-hidden="true" />{copy.example}
+            </h2>
+            <p className="text-base font-medium text-slate-700">{copy.exampleHint}</p>
+          </div>
           <QuestionScreenPreview
             id={currentQ.id}
             lang={lang}

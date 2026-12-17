@@ -61,7 +61,8 @@ function bsrFields(payout?: PayoutSummary | null) {
   };
 }
 
-const quizItems = ["q1", "tilt", "q2", "q3", "q4", "q5_inc", "q5_noinc"] as const;
+// Keep legacy quiz results separate from the revised questions.
+const quizItems = ["bag_mix", "replacement", "q1", "tilt", "q2", "q3", "prize_drop", "q4", "slider_meaning", "q5_inc", "q5_noinc"] as const;
 const quizColumns = quizItems.flatMap(q => [`${q}_first_answer`, `${q}_first_correct`, `${q}_responses`] as const);
 function quizFields(person: ParticipantRecord) {
   const fields: Record<string, number | boolean | undefined> = {};

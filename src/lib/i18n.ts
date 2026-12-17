@@ -47,6 +47,13 @@ export interface TranslationBundle {
     preparingBtn: string;
     startBtn: string;
   };
+  practiceIntro: {
+    badge: string;
+    title: (count: number) => string;
+    body: (mainCount: number) => string;
+    notice: string;
+    button: string;
+  };
   practiceTransition: {
     badge: string;
     title: string;
@@ -105,6 +112,7 @@ export interface TranslationBundle {
       cardGoalBody: string;
       coreRuleBadge: string;
       coreRuleText: string;
+      sealNote: string;
       bagRuleTitle: string;
       bagRuleDetail: (many: number, few: number, percent: number) => string;
       exampleCaseBtn: (letter: "A" | "B") => string;
@@ -127,21 +135,6 @@ export interface TranslationBundle {
       takeawayBody: (many: number, few: number, percent: number) => string;
       switchBtn: (letter: string) => string;
     };
-    reading: {
-      title: string;
-      lead: string;
-      example: string;
-      tabLabels: Record<"one" | "pair" | "mixed", string>;
-      badges: Record<"one" | "pair" | "mixed", [string, string, string]>;
-      start: string;
-      result: string;
-      one: [string, string, string, string];
-      pair: [string, string, string, string];
-      mixed: [string, string, string, string];
-      takeaway: string;
-      review: string;
-    };
-    signalClue: string;
     practiceReady: string;
     modes: Record<"fast" | "slow" | "self_paced", string>;
     tips: {
@@ -190,7 +183,7 @@ export interface TranslationBundle {
     quizHelp: string;
     quizMissingError: string;
     quizWrongError: string;
-    startingPracticeBtn: string;
+    checkingAnswersBtn: string;
     submitQuizBtn: string;
     quizScreenTag: string;
     preview: string;
@@ -198,11 +191,12 @@ export interface TranslationBundle {
     previewComplete: string;
     restartPreview: string;
     questions: {
-      q1: QuizQuestionItem;
+      bag_mix: QuizQuestionItem;
+      replacement: QuizQuestionItem;
       q2: QuizQuestionItem;
-      q3: QuizQuestionItem;
+      prize_drop: QuizQuestionItem;
       q4: QuizQuestionItem;
-      q5_noinc: QuizQuestionItem;
+      slider_meaning: QuizQuestionItem;
     };
   };
   trial: {
@@ -295,6 +289,8 @@ export interface TranslationBundle {
 }
 
 const accuracyPct = Math.round(EXPERIMENT_CONFIG.signalDiagnosticity * 100);
+const same = accuracyPct / 10;
+const different = 10 - same;
 const reduction = `${((1 - EXPERIMENT_CONFIG.discountFactor) * 100).toFixed(1)}%`;
 
 export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
@@ -310,7 +306,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       plusBonuses: "+ performance bonuses.",
       consentTitle: "Informed Consent",
       consentP1:
-        "You’ll see signals, click a probability bar to report your estimate and choose which card you think will win. Use a computer with a mouse or trackpad.",
+        "You’ll see signals, click a probability bar to report your estimate and choose which card you think the computer drew. Use a computer with a mouse or trackpad.",
       consentP2:
         "Participation is voluntary. We store your ID with your answers, choices, timing, language, window size and interruptions for research and payment.",
       prolificIdLabel: "Prolific Participant ID (Detected)",
@@ -324,18 +320,25 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       preparingBtn: "Preparing Study...",
       startBtn: "Continue to Instructions →",
     },
+    practiceIntro: {
+      badge: "Comprehension check passed",
+      title: (count) => `Next up: ${count} practice rounds`,
+      body: (mainCount) => `After practice, you’ll see a separate screen before the ${mainCount} main rounds begin.`,
+      notice: "Use these rounds to try the controls. Practice results do not affect your pay.",
+      button: "Go to practice round 1 →",
+    },
     practiceTransition: {
       badge: "Practice Complete",
       title: "Ready to Begin the Main Rounds",
       body1: (mainCount) =>
         `Great job finishing practice! You will now complete ${mainCount} main rounds.`,
-      bullet1: "Every main round is eligible to be randomly drawn for your real cash bonuses.",
+      bullet1: "Only main rounds count toward the card choice bonus.",
       startMainBtn: "Start Main Round 1 →",
     },
     instructions: {
       steps: ["An example", "Screen & pay", "Try a round", "Quick check"],
       goal: {
-        title: "Find the winning card",
+        title: "Guess which card the computer drew",
         setup:
           "Each deck has 10 cards. The computer shows you one deck and draws a card from it.",
         deckTargetNote: "Can you tell whether the hidden card is A or B?",
@@ -368,7 +371,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       },
       source: {
         title: "Where do the clues come from?",
-        threeDecksLead: "There are 3 decks (10 cards each). Each round selects 1 deck and tells you which one — click any deck below to preview how 1 unknown card is drawn:",
+        threeDecksLead: "Each round, the computer shows you one deck and draws a card without showing it. Click any deck below to try it.",
         deckName: (i) => `Deck ${i}`,
         selectedDeckBadge: "Chosen",
         progressSteps: ["1. Draw hidden card", "2. Bag & accuracy", "3. Close bag", "4. Draw 5 signals"],
@@ -380,18 +383,19 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         replayStageTip: "Click to replay this stage",
         waitToContinue: "Complete all 4 steps to unlock Next",
         cardGoalBadge: "Round target",
-        cardGoalTitle: "This hidden card (?) is this round’s winning card",
-        cardGoalBody: "You don’t know whether it is A or B. Next, see how balls inside the bag match it.",
+        cardGoalTitle: "This is the card the computer drew",
+        cardGoalBody: "The card stays hidden. Its letter determines which balls go in the bag.",
         coreRuleBadge: "How the real game works",
         coreRuleText:
           "The hidden card determines which bag is used. You’ll see the deck odds and the letters drawn from the bag.",
-        bagRuleTitle: "Bag contents & signal accuracy",
+        sealNote: "The two bags were examples. The hidden card determines which bag is used this round. Switching examples does not change it.",
+        bagRuleTitle: "What does signal accuracy mean?",
         bagRuleDetail: (many, few, percent) =>
-          `If the card is A, the bag gets ${many} A’s and ${few} decoy B’s; if the card is B, it gets ${many} B’s and ${few} decoy A’s — so drawn signal accuracy is ${many}/10 (${percent}%).`,
+          `If the computer draws card A, the bag has ${many} A balls and ${few} B decoys. If the computer draws card B, it has ${many} B balls and ${few} A decoys. Each ball drawn has a ${many}/10 (${percent}%) chance of matching the letter on the card.`,
         exampleCaseBtn: (letter) => `Example: Card ${letter}`,
         hiddenBagTitle: "Active bag (hidden during draws)",
         hiddenBagBody: (many, few, percent) =>
-          `Matches the hidden card (?): ${many} matching balls and ${few} decoy balls (${many}/10 = ${percent}% accuracy).`,
+          `The bag has ${many} balls that match the hidden card and ${few} decoys. Each draw has a ${percent}% chance of a match.`,
         caseTitle: (letter) => `${letter}’s bag (used this round)`,
         bagMixShort: (percent, winner, other, many, few) =>
           `Signal accuracy is ${percent}%, so this bag has ${many} ${winner}’s and ${few} ${other}’s.`,
@@ -409,85 +413,47 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         announce: (n, signal) => `Signal ${n} is ${signal}. The ball goes back into the bag.`,
         takeawayTitle: "Why can both A and B balls appear?",
         takeawayBody: (many, few, percent) =>
-          `Whichever card is hidden, its bag always holds ${many} matching balls and ${few} decoy balls (${many}/10 = ${percent}% accuracy). So a single signal is only a noisy clue, never 100% proof.`,
-        switchBtn: (letter) => `If Card ${letter} wins`,
+          `There are ${many} matching balls and ${few} decoys. A decoy has the other letter, so you can draw a B ball even if the computer drew card A, and vice versa.`,
+        switchBtn: (letter) => `If the computer draws ${letter}`,
       },
-      reading: {
-        title: "What changes when you see a signal?",
-        lead: "Combine two things when guessing: ① the chosen deck’s probabilities, and ② how many A vs. B signals appeared.",
-        example: "Click a signal example below to see how all 3 decks react:",
-        tabLabels: {
-          one: "1 A clue",
-          pair: "1 A + 1 B (cancel out)",
-          mixed: "2 A + 1 B (1 extra A)",
-        },
-        badges: {
-          one: ["A leads even more", "A leads", "B still leads"],
-          pair: ["Back to 80 / 20", "Back to 50 / 50", "Back to 20 / 80"],
-          mixed: ["A leads even more", "A leads", "B still leads"],
-        },
-        start: "If the round uses this deck",
-        result: "What the signals mean for A vs. B",
-        one: [
-          "Clue effect: Seeing an A makes Card A more likely than before, because A balls come mostly from Card A’s bag.",
-          "A already started far ahead (8 A vs. 2 B); seeing an A makes Card A even more likely.",
-          "Both cards started even (5 vs. 5). One A clue tips the balance toward A.",
-          "B started far ahead (8 B vs. 2 A). A’s chance rises, but one A clue isn’t enough to pass B.",
-        ],
-        pair: [
-          "Clue effect: One A and one B pull equally in opposite directions, so they cancel out (though both still reduce the prize).",
-          "With no net clue left, A returns to its deck probability (80%).",
-          "With no net clue left, both cards return to 50% / 50%.",
-          "With no net clue left, B returns to its deck probability (80%).",
-        ],
-        mixed: [
-          "Clue effect: One B cancels one A, leaving 1 extra A clue—the same net effect as seeing just one A.",
-          "Just like seeing 1 A alone, the extra A adds to A’s 8-vs-2 head start.",
-          "Just like seeing 1 A alone, A becomes more likely than B.",
-          "The extra A narrows the gap, but B’s 8-vs-2 head start keeps B ahead.",
-        ],
-        takeaway: "Combine the deck probabilities and all signals you saw, then click the bar below to show which card you believe.",
-        review: "Review the signal examples",
-      },
-      signalClue: "Each A is a clue for Card A, each B for Card B. Either can be wrong.",
-      practiceReady: "You can choose right away. Each signal comes from the same hidden bag. Consider the deck probabilities and all the signals.",
+      practiceReady: "You can choose either card at any time, even before the first signal.",
       modes: { fast: "Fast · 1s", slow: "Slow · 4s", self_paced: "Self-paced" },
       tips: {
         prior: [
-          "① Deck probabilities (What it shows)",
-          "Shows the 10-card deck and card odds chosen for this round. This stays on screen as your baseline reference while signals arrive.",
+          "① What’s in the deck?",
+          "The percentages show the chance of drawing A or B from these 10 cards.",
         ],
         "prior-switch": [
-          "Try a fresh example",
-          "In this preview, you can click these buttons on the left to test all 3 card decks. In real rounds, one of the 3 decks is randomly assigned per round and cannot be switched.",
+          "Try another deck",
+          "Click a deck on the left to try it. In the main rounds, the computer picks a deck at random for each round.",
         ],
         payoff: [
-          "② Card choice bonus (Rules & live payoff)",
-          "One random main round counts for this bonus: if your chosen card matches the computer’s card, you earn the current “If right” amount ($0 if wrong). Watch “If right” drop each time a new signal arrives.",
+          "② Card choice bonus",
+          "The computer picks one main round at random. If you guessed right, you get the amount shown under “If right” when you chose. If you guessed wrong, this bonus is $0.",
         ],
         mode: [
-          "How signals arrive (Controls)",
-          "In countdown rounds, signals arrive automatically every 1s or 4s. In self-paced rounds, click “Draw Next Signal” whenever you want another clue.",
+          "How to get another signal",
+          "In Fast or Slow mode, a signal appears every 1 or 4 seconds. In Self-paced mode, click “Draw Next Signal” for each draw.",
         ],
         signals: [
-          "③ Signals & accuracy (What it shows)",
-          "Observed signal balls (A or B) appear left to right with the newest outlined; Signal accuracy shows how often a draw matches the winner. Each new clue reduces the prize above by 2.2%.",
+          "③ Each ball gives you one signal",
+          "The letters appear in the order drawn. The newest one has a border. Each ball goes back into the same bag before the next draw.",
         ],
         "signals-switch": [
-          "Switch signal speeds",
-          "In this preview, click these 3 buttons on the left to test Fast (1s), Slow (4s), or Self-paced arrival. In real rounds, each round randomly assigns one mode.",
+          "Try all three modes",
+          "Switch modes on the left. Try “Draw Next Signal” in Self-paced mode and watch the prize above. In the main rounds, the computer assigns the mode each round.",
         ],
         forecast: [
-          "④ Which do you believe? (How to report)",
-          "Click anywhere on the bar to show which card you believe is more likely (starts at Start; no dragging—clicks record immediately).",
+          "④ What are the chances the computer drew A or B?",
+          "Click the bar to show your estimate. Until you click, the deck percentages count as your answer. Each click saves your new answer immediately.",
         ],
         "forecast-bonus": [
-          "Slider bonus (How it works)",
-          "The slider bonus is independent of whether you choose the correct card.",
+          "How the bar bonus works",
+          "Whether you picked the right card has no effect on this bonus.",
         ],
         choice: [
-          "Choose A or B (How to finish)",
-          "Click either button whenever you are ready to stop and lock in your answer—even before the first signal. Clicking A or B ends the round immediately; clicking the bar never ends it.",
+          "How to finish the round",
+          "Click the A or B button to end the round immediately. You can do this before the first signal. Clicking the bar only saves your estimate.",
         ],
       },
       retryDemo: "Try another round",
@@ -510,24 +476,24 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         `With ${signals} signal ball${signals === 1 ? "" : "s"} viewed in ③, “If right” in ② updates to ${prize} (and $0 if wrong).`,
       payBarHint: "Click anywhere on the ④ Probability bar below to see how your report affects bonus odds:",
       payChanceReadout: (pctA, pctB, winA, winB) =>
-        `At your current click (${pctA}% A / ${pctB}% B): chance of winning the bonus is ${winA}% if Card A wins, or ${winB}% if Card B wins.`,
+        `At your current click (${pctA}% A / ${pctB}% B): chance of winning the bonus is ${winA}% if the computer drew A, or ${winB}% if the computer drew B.`,
       payFocusChoiceHint: "Focus on ② & ③: each time a signal ball appears in ③, “If right” in ② goes down.",
       payFocusForecastHint: "Focus on ④: click anywhere on the probability bar to update your forecast.",
       payShowAllBtn: "Show all panels",
       prize: "Starting prize",
       right: "If right",
       wrong: "If wrong",
-      incTitle: "Belief bar bonus",
+      incTitle: "Bar bonus",
       flatTitle: "Fixed bar bonus",
       flatRule: (amount) => `Fixed ${amount} bonus for finishing, wherever you click on the bar.`,
       formulaLabel: "How is it calculated?",
-      formula: "Chance of winning = 1 − (b − y)². Here b is where you placed the bar toward B (0 to 1; defaults to deck odds before your first click). If B wins, y = 1; if A wins, y = 0.",
+      formula: "Chance of winning = 1 − (b − y)². Here b is where you placed the bar toward B (0 to 1; defaults to deck odds before your first click). If the computer drew B, y = 1. If it drew A, y = 0.",
       back: "Back",
       next: "Next",
       quizHelp: "Get all six right to start practice. You can try again.",
       quizMissingError: "Please select an answer before continuing.",
       quizWrongError: "Not quite—check the explanation above and try again.",
-      startingPracticeBtn: "Starting practice…",
+      checkingAnswersBtn: "Checking answers…",
       submitQuizBtn: "Check answers",
       quizScreenTag: "Experiment screen",
       preview: "Preview · No data saved or payments made",
@@ -535,42 +501,39 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       previewComplete: "Preview complete",
       restartPreview: "Restart preview",
       questions: {
-        q1: {
-          q: "The chosen deck has 50% A and 50% B. You see these signals in order. What can you conclude?",
-          opts: [
-            "A is more likely because it came last",
-            "B is more likely, but A is possible",
-            "B is definitely the winning card",
-          ],
-          explanation: "You saw three B’s and two A’s. Each A balances out one B, leaving one extra clue for B. A could still be the winner.",
+        bag_mix: {
+          q: `Suppose the computer drew card B and signal accuracy is ${accuracyPct}%. What is in the bag of 10 balls?`,
+          opts: [`${same} A and ${different} B`, `${different} A and ${same} B`, "5 A and 5 B"],
+          explanation: `Signal accuracy is the chance that a draw matches the hidden card. If the computer drew B, ${same} of the 10 balls are B and ${different} are A.`,
+        },
+        replacement: {
+          q: "After the computer records a signal, how does it draw the next ball in the same round?",
+          opts: ["It puts the ball back and draws from the same bag.", "It leaves the ball out and draws from the remaining balls.", "It draws a new card and uses the corresponding bag."],
+          explanation: "The hidden card stays the same throughout the round. The computer returns each ball to the same bag before drawing again.",
         },
         q2: {
           q: "The chosen deck shows 80% B. What does 80% mean?",
-          opts: ["Share of signals showing B", "Chance a signal matches the winner", "Chance B is picked as winner"],
-          explanation: "The deck probabilities determine how likely the computer is to draw each card as the winner.",
+          opts: ["Share of signals showing B", "Chance a signal matches the hidden card", "Chance the computer draws card B"],
+          explanation: "The deck probabilities determine how likely the computer is to draw each card.",
         },
-        q3: {
-          q: "Two rounds have the same starting prize, and in both you choose right after seeing 2 signals—one in Fast (1s) mode and one in Slow (4s) mode. How do their “If right” amounts compare?",
-          opts: [
-            "The same: prize drops only per signal seen, not per second waited",
-            "Lower in Slow (4s): because you waited more seconds",
-            "Lower in Fast (1s): because signals arrive faster",
-          ],
-          explanation: `Each new signal reduces the remaining “If right” prize by ${reduction}. It depends only on how many signals you see, never on seconds elapsed or signal speed.`,
+        prize_drop: {
+          q: "What makes the “If right” amount go down?",
+          opts: ["A new signal appears", "One second passes without a new signal", "You click the probability bar"],
+          explanation: `Each new signal reduces the remaining prize by ${reduction}. Waiting without a new signal or clicking the bar leaves the amount unchanged.`,
         },
         q4: {
           q: "What ends a round?",
           opts: ["Clicking the bar to 100%", "Clicking either choice button", "Seeing a signal"],
           explanation: "You can click either choice button immediately, even with no signals or bar clicks.",
         },
-        q5_noinc: {
-          q: "For the fixed bonus tied to ④ “Which do you believe?”, how do you earn it?",
+        slider_meaning: {
+          q: "What do the percentages you set on the bar represent?",
           opts: [
-            "Finish the study—paid regardless of where you click the bar",
-            "Only if your final bar click is close to the winning card",
-            "The more times you click the bar, the larger the bonus",
+            "The percentage of A and B cards in the deck",
+            "Your estimate of how likely the computer was to draw A or B",
+            "The percentage of A and B signals you’ve seen so far",
           ],
-          explanation: "In this version, finishing the study earns the exact same fixed bonus regardless of where you click on the bar.",
+          explanation: "The bar records your own estimate. Click the position that best reflects what you think at that moment.",
         },
       },
     },
@@ -583,8 +546,8 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       beliefBonusInc: "Belief Bar Bonus: Accuracy-Based",
       beliefBonusFlat: (amtStr) => `Belief Bar Bonus: Flat ${amtStr}`,
       basePayBadge: (amtStr) => `Fixed base pay ${amtStr} (kept even if wrong)`,
-      barRailTitle: "Belief bar bonus",
-      barRailIncHint: (amtStr) => `Up to +${amtStr}: click your true belief`,
+      barRailTitle: "Bar bonus",
+      barRailIncHint: (amtStr) => `Draw for ${amtStr} · Give your best estimate`,
       barRailFlatHint: (amtStr) => `Fixed +${amtStr} on finish`,
       choiceRailNote: "1 random round",
       priorTitle: "Deck probabilities",
@@ -626,9 +589,9 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       chooseBBtn: "Stop & Choose Card B",
       feedbackCorrect: "Correct Choice!",
       feedbackIncorrect: "Incorrect Choice",
-      feedbackWinner: "Winning card",
+      feedbackWinner: "Card drawn",
       feedbackChoice: "Your choice",
-      feedbackNetPayoff: "Round payoff if selected:",
+      feedbackNetPayoff: "Card bonus if this round is drawn:",
       feedbackPracticeNote: " (Practice — not counted for real payout)",
       nextFinishPractice: "Finish Practice →",
       nextViewSummary: "See Final Earnings →",
@@ -642,7 +605,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       basePay: "Fixed Base Pay",
       choiceBonusTitle: (r) => `Card Choice Bonus (Drawn: Main Round #${r})`,
       choiceBonusSub: (chosen, trueCard, signals, initialPrize) =>
-        `Your choice ${chosen} · Winner ${trueCard} · ${signals} signals · Starting prize ${initialPrize}`,
+        `Your choice ${chosen} · Card drawn ${trueCard} · ${signals} signals · Starting prize ${initialPrize}`,
       beliefBonusIncTitle: (r) => `Belief Bar Bonus (Drawn: Main Round #${r})`,
       beliefBonusFlatTitle: "Belief Bar Bonus (Flat Rate)",
       beliefBonusSub: (tSec, pct, score, draw) =>
@@ -668,7 +631,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       plusBonuses: "＋ 成果に応じた追加報酬",
       consentTitle: "実験参加への同意（インフォームド・コンセント）",
       consentP1:
-        "シグナルを見て、確率バーをクリックして予想を記録し、当たりだと思うカードを選びます。マウスまたはトラックパッド付きのパソコンをお使いください。",
+        "シグナルを見て、確率バーをクリックして予想を記録し、コンピューターが引いたと思うカードを選びます。マウスまたはトラックパッド付きのパソコンをお使いください。",
       consentP2:
         "参加は任意です。研究と報酬のお支払いのため、ID とともに回答、選択、操作時刻、言語、画面の表示領域、中断を記録します。",
       prolificIdLabel: "Prolific 参加者ID（自動検出）",
@@ -682,18 +645,25 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       preparingBtn: "実験を準備中...",
       startBtn: "実験説明へ進む →",
     },
+    practiceIntro: {
+      badge: "理解度チェック合格",
+      title: (count) => `次は練習です（全${count}ラウンド）`,
+      body: (mainCount) => `練習が終わると、本番（全${mainCount}ラウンド）に進む前に、確認画面が表示されます。`,
+      notice: "練習で操作に慣れましょう。練習の結果は報酬に影響しません。",
+      button: "練習の第1ラウンドへ →",
+    },
     practiceTransition: {
       badge: "練習ラウンド完了",
       title: "これから本番ラウンドが始まります",
       body1: (mainCount) =>
         `練習お疲れ様でした！続いて本番ラウンドを ${mainCount} 回行います。`,
-      bullet1: "本番ラウンドの結果から、実際に支払われる追加報酬が抽選されます。",
+      bullet1: "カードを当てたときの賞金は、本番のラウンドだけが対象です。",
       startMainBtn: "本番 第1ラウンドへ進む →",
     },
     instructions: {
       steps: ["例でわかるルール", "画面と報酬", "操作体験", "理解度チェック"],
       goal: {
-        title: "当たりのカードを見つけましょう",
+        title: "コンピューターが引いたカードを当てましょう",
         setup:
           "どのデッキにもカードが10枚あります。表示されたデッキからコンピューターが1枚引きます。",
         deckTargetNote: "伏せたカードは A と B のどちらでしょう？",
@@ -714,19 +684,19 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         again: "もう一度見る",
         explain: (n) => `選ばれたセット（A ${n}枚・B ${10 - n}枚）→ 裏返してシャッフルし、1枚抽選します…`,
         deckCount: (n, letter) => `${letter} ${n}枚 (${n * 10}%)`,
-        result: "裏向きの当たりを1枚抽選しました！",
+        result: "カードを1枚引きました！",
         dealPhases: {
           showing: "デッキ構成を表示中（そのままお待ちください）…",
           flipping: "カードを裏返しています…",
           shuffling: "シャッフルしています…",
           picking: "裏向きのカードを1枚抽選中…",
-          moving: "当たりカードをセット中…",
+          moving: "引いたカードを置いています…",
           readyHint: "抽選完了！右側の「次のステップへ」をクリック →",
         },
       },
       source: {
         title: "袋の玉はどうしてヒントになる？",
-        threeDecksLead: "3 種類のカードセットがあり、毎ラウンド 1 セットが選ばれて表示されます（クリックで切替可能）：",
+        threeDecksLead: "毎回、表示されたデッキからコンピューターが1枚引きます。引いたカードは見えません。下のデッキをクリックして試せます。",
         deckName: (i) => `セット ${i}`,
         selectedDeckBadge: "選択中",
         progressSteps: ["1. PCが裏向きで抽選", "2. 袋の仕組みと精度", "3. 袋を閉じる", "4. 5回引く"],
@@ -738,23 +708,24 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         replayStageTip: "クリックでこの段階を再生",
         waitToContinue: "4つのステップを終えると「次へ」を押せます",
         cardGoalBadge: "今回当てるカード",
-        cardGoalTitle: "この裏向きのカード（?）が今回の当たりです",
-        cardGoalBody: "中身が A か B かは分かりません。次に、袋の中身がどう決まるかを見てみましょう。",
+        cardGoalTitle: "これがコンピューターの引いたカードです",
+        cardGoalBody: "カードは伏せたままです。袋に入れる玉の数は、カードが A か B かで決まります。",
         coreRuleBadge: "本番のルール",
         coreRuleText:
-          "当たりのカードによって使う袋が決まります。画面にはデッキの確率と、引いた玉の文字が表示されます。",
-        bagRuleTitle: "袋の構成とシグナル精度",
+          "コンピューターが引いたカードによって使う袋が決まります。画面にはデッキの確率と、引いた玉の文字が表示されます。",
+        sealNote: "先ほどの2つの袋は例です。このラウンドで使う袋は、伏せたカードで決まります。例を切り替えても、使う袋は変わりません。",
+        bagRuleTitle: "シグナルの精度とは？",
         bagRuleDetail: (many, few, percent) =>
-          `カードが A なら A が${many}個とダミーの B が${few}個、カードが B なら B が${many}個とダミーの A が${few}個入ります。そのため出るシグナルの精度は ${many}/10（${percent}%）です。`,
+          `コンピューターが引いたカードが A なら A の玉が${many}個、ダミーの B が${few}個。B なら B の玉が${many}個、ダミーの A が${few}個です。毎回、カードと同じ文字の玉が出る確率は ${many}/10（${percent}%）です。`,
         exampleCaseBtn: (letter) => `例：カードが ${letter}`,
         hiddenBagTitle: "今回使われる袋（中身は非表示）",
         hiddenBagBody: (many, few, percent) =>
-          `伏せられた当たりカード（?）に対応し、同じ玉${many}個・ダミー${few}個が入っています（精度 ${many}/10 = ${percent}%）。`,
+          `袋にはカードと同じ文字の玉が${many}個とダミーが${few}個入っています。毎回、同じ文字が出る確率は${percent}%です。`,
         caseTitle: (letter) => `${letter} の袋（今回使用）`,
         bagMixShort: (percent, winner, other, many, few) =>
           `シグナル精度は${percent}%なので、${winner} が${many}個・${other} が${few}個入っています。`,
         bagSymmetricRule: (other, percent, many, few) =>
-          `もし ${other} が当たりなら（精度${percent}%）：${other} ${many}個・${other === "A" ? "B" : "A"} ${few}個。`,
+          `もし引いたカードが ${other} なら（精度${percent}%）：${other} ${many}個・${other === "A" ? "B" : "A"} ${few}個。`,
         bagClosedLabel: "非表示",
         peekOpenBtn: "カードと袋の中を見る",
         peekCloseBtn: "カードと袋を隠す",
@@ -767,85 +738,47 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         announce: (n, signal) => `${n}個目のシグナルは「${signal}」です。玉を袋に戻しました。`,
         takeawayTitle: "A と B の両方が出る理由",
         takeawayBody: (many, few, percent) =>
-          `どちらが当たりでも袋には同じ玉${many}個と逆のダミー玉${few}個（精度${percent}%）が入っています。そのため1回出ただけでは確定しません。`,
-        switchBtn: (letter) => `${letter} が当たりの場合`,
+          `どちらの袋にもカードと同じ文字の玉が${many}個とダミーが${few}個あります。引いたカードが A でも B が出ることがあり、逆もあります。`,
+        switchBtn: (letter) => `${letter} を引いた場合`,
       },
-      reading: {
-        title: "シグナルを見たら、何が変わる？",
-        lead: "考えるときは①選んだデッキの確率と、②届いた A・B のシグナルの差、の2つを合わせて見ます。",
-        example: "下の3つのシグナル例をクリックして、3つのデッキそれぞれの変化を比べてみましょう：",
-        tabLabels: {
-          one: "A が1回",
-          pair: "A と B が1回ずつ（打ち消し）",
-          mixed: "A が2回・B が1回（A が1回多い）",
-        },
-        badges: {
-          one: ["A がさらに有力", "A が有力", "B がまだ有力"],
-          pair: ["80 / 20 に戻る", "50 / 50 に戻る", "20 / 80 に戻る"],
-          mixed: ["A がさらに有力", "A が有力", "B がまだ有力"],
-        },
-        start: "このデッキが使われた場合",
-        result: "シグナルを見たあとの見方",
-        one: [
-          "シグナルの意味：「A」は A の袋から出やすいため、見る前よりも A が当たりである可能性が高まります。",
-          "もともと A が8枚対2枚で大きく有利です。さらに A が出たため、A の可能性が一段と高まります。",
-          "最初は5枚ずつ互角でした。A が1回出ると A のほうが有力になります。",
-          "最初は B が8枚対2枚で大きく有利でした。A の可能性は上がりますが、1回だけでは逆転しません。",
-        ],
-        pair: [
-          "シグナルの意味：A と B が1回ずつ出ると互いに打ち消し合い、ヒントとしてはプラスマイナスゼロになります（賞金は2回分減ります）。",
-          "打ち消し合うため、A の可能性はデッキの確率（80%）と同じに戻ります。",
-          "打ち消し合うため、A と B は再び同じ確率（50% / 50%）に戻ります。",
-          "打ち消し合うため、B の可能性はデッキの確率（80%）と同じに戻ります。",
-        ],
-        mixed: [
-          "シグナルの意味：A と B が1回ずつ打ち消し合い、正味 A が1回多い状態になります（つまり A を1回見たときと同じ効き目です）。",
-          "A が1回多いぶん、もともとの8枚対2枚のリードがさらに強まります。",
-          "A が1回だけ出たときと同じく、A のほうが有力になります。",
-          "A が1回多いぶん差は縮まりますが、B の8枚対2枚のリードが残るため、まだ B のほうが有力です。",
-        ],
-        takeaway: "デッキの確率と届いたシグナル全体をもとに、「どちらが当たりだと思うか」をバーで示します。",
-        review: "シグナルの例をもう一度見る",
-      },
-      signalClue: "「A」はカードA、「B」はカードBが当たりだというヒントです。外れることもあります。",
-      practiceReady: "すぐに選んでも構いません。シグナルは毎回同じ袋から出ます。デッキの確率と届いたシグナル全体を合わせて考えましょう。",
+      practiceReady: "最初のシグナルが出る前でも、いつでもどちらのカードでも選べます。",
       modes: { fast: "高速・1秒", slow: "低速・4秒", self_paced: "自己ペース" },
       tips: {
         prior: [
-          "① デッキの確率（表示の意味）",
-          "このラウンドで使われる10枚のカードデッキの割合（確率）です。シグナルが届く間も、判断の基準として画面に残り続けます。",
+          "① 山札の中身",
+          "10枚の中から1枚引いたときに、A と B がそれぞれ出る確率です。",
         ],
         "prior-switch": [
-          "新しい例でデッキを切り替える",
-          "体験中は左側のこのボタンで3種類のデッキを切り替えて試せます。本番では毎ラウンド3種類から1つが自動割り当てされ、手動では切り替えられません。",
+          "デッキを変えてみましょう",
+          "左のボタンで別のデッキを試せます。本番では毎回、コンピューターがランダムにデッキを選びます。",
         ],
         payoff: [
-          "② カード一致ボーナス（ルールと金額）",
-          "本番から無作為に選ばれた1回で、コンピューターのカードと一致すれば現在の「正解なら」の金額が支払われます（外れは0円）。シグナルが1つ出るたびに金額が減ります。",
+          "② カードを当てたときの賞金",
+          "本番から1ラウンドをランダムに選びます。その回に正解したら、カードを選んだときの「正解なら」の金額がもらえます。外れたら、この賞金は0円です。",
         ],
         mode: [
-          "シグナルの取得方法（操作方法）",
-          "カウントダウンの回では1秒または4秒ごとに自動で届きます。自己ペースの回では、「次のシグナルを見る」ボタンを押すたびに1つ取得できます。",
+          "次のシグナルを見るには",
+          "高速なら1秒ごと、低速なら4秒ごとに自動で出ます。自己ペースでは「次のシグナルを見る」を押すたびに1つ出ます。",
         ],
         signals: [
-          "③ シグナル履歴と精度（表示の意味）",
-          "出たシグナル玉（A / B）が左から右へ並び（最新は枠付き）、右上に精度が表示されます。シグナルが1つ増えるたびに上の賞金が2.2%減ります。",
+          "③ 玉の文字がシグナルです",
+          "引いた順に文字が並び、最新の文字に枠が付きます。引いた玉は毎回、同じ袋に戻します。",
         ],
         "signals-switch": [
-          "配信頻度を切り替え",
-          "体験中は左側の3つのボタンで高速（1秒）・低速（4秒）・自己ペースを切り替えられます。本番では毎ラウンド自動で1つ割り当てられます。",
+          "3つの出し方を試しましょう",
+          "左で「自己ペース」を選び、「次のシグナルを見る」を押して、上の賞金を見てみましょう。本番では毎回、コンピューターが出し方を決めます。",
         ],
         forecast: [
-          "④ どちらが当たりだと思いますか？（操作方法）",
-          "バーの好きな位置をクリックして、A と B のどちらをより信じるかを示します（ドラッグ不可・クリックした瞬間に即記録）。",
+          "④ 引いたカードが A の確率と B の確率は？",
+          "予想に合う位置をクリックしてください。最初はデッキの確率が回答になります。クリックするたびに、その場で回答が変わります。",
         ],
         "forecast-bonus": [
-          "バー回答ボーナス（報酬の仕組み）",
-          "スライダーのボーナスはカード選択の正誤とは関係ありません。",
+          "バーのボーナスの仕組み",
+          "カードを当てたかどうかは、このボーナスに影響しません。",
         ],
         choice: [
-          "A か B を選んで回答（操作方法）",
-          "最初のシグナル前でも、いくつ見た後でも、どちらかの選択ボタンを押すと回答が確定してラウンドが終了します。上のバーをクリックしただけでは終了しません。",
+          "ラウンドを終えるには",
+          "A か B のボタンを押すと、すぐに終了します。最初のシグナルが出る前でも選べます。バーをクリックすると、予想だけが記録されます。",
         ],
       },
       retryDemo: "もう一度試す",
@@ -868,7 +801,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         `③ でシグナル玉を ${signals} 個見た場合、② の「正解なら」は ${prize} になります（不正解なら ¥0）。`,
       payBarHint: "下の ④ 予想確率バーをクリックして、予想と当選確率の関係を確認できます：",
       payChanceReadout: (pctA, pctB, winA, winB) =>
-        `現在のクリック位置（A ${pctA}% / B ${pctB}%）：カードAが当たりなら当選確率 ${winA}%、カードBが当たりなら ${winB}% です。`,
+        `現在のクリック位置（A ${pctA}% / B ${pctB}%）：引いたカードが A なら当選確率 ${winA}%、引いたカードが B なら ${winB}% です。`,
       payFocusChoiceHint: "② と ③ に注目：③ でシグナルが1つ出るたびに、② の「正解なら」の賞金が減ります。",
       payFocusForecastHint: "④ に注目：確率バーをクリックすると予想が記録されます（A/Bの選択は抽選に影響しません）。",
       payShowAllBtn: "すべて明るく表示",
@@ -879,13 +812,13 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       flatTitle: "定額バーボーナス",
       flatRule: (amount) => `バーのクリック位置にかかわらず、完了すると一律 ${amount} が支払われます。`,
       formulaLabel: "計算方法",
-      formula: "当選確率 = 1 − (b − y)²（b はその時点での B 側の位置 0〜1、初回クリック前はデッキの確率。当たりが B なら y = 1、A なら y = 0）。",
+      formula: "当選確率 = 1 − (b − y)²（b はその時点での B 側の位置 0〜1、初回クリック前はデッキの確率。引いたカードが B なら y = 1、A なら y = 0）。",
       back: "戻る",
       next: "次へ",
       quizHelp: "6問すべてに正解すると練習が始まります。何度でも回答できます。",
       quizMissingError: "回答を1つ選択してから次へ進んでください。",
       quizWrongError: "上の解説を確認して、もう一度選び直してください。",
-      startingPracticeBtn: "練習を開始しています…",
+      checkingAnswersBtn: "回答を確認しています…",
       submitQuizBtn: "回答を確認",
       quizScreenTag: "実際の実験画面",
       preview: "プレビュー（記録・報酬の支払いなし）",
@@ -893,42 +826,39 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       previewComplete: "プレビューが完了しました",
       restartPreview: "最初からやり直す",
       questions: {
-        q1: {
-          q: "選ばれたデッキの確率は A も B も50%です。シグナルが次の順で届きました。何がわかりますか？",
-          opts: [
-            "最後に出た A が有力",
-            "B が有力。A もあり得る",
-            "多く出た B が必ず当たり",
-          ],
-          explanation: "全体では B が3回、A が2回です。最後は A でも、B が1回多いので B のほうが有力です。確実ではありません。",
+        bag_mix: {
+          q: `コンピューターが引いたカードが B で、シグナルの精度が ${accuracyPct}% のとき、袋に入っている10個の玉の内訳はどれですか？`,
+          opts: [`A が${same}個、B が${different}個`, `A が${different}個、B が${same}個`, "A が5個、B が5個"],
+          explanation: `精度とは、引いた玉の文字とコンピューターが引いたカードの文字が一致する確率です。引いたカードが B なら、10個のうち B が${same}個、A が${different}個です。`,
+        },
+        replacement: {
+          q: "シグナルを記録した後、同じラウンドで次の玉をどのように引きますか？",
+          opts: ["引いた玉を袋に戻し、同じ袋から引く", "引いた玉を戻さず、残りの玉から引く", "カードを引き直し、そのカードに対応する袋から引く"],
+          explanation: "ラウンド中、コンピューターが引いたカードは変わりません。毎回、引いた玉を元の袋に戻してから、次の玉を引きます。",
         },
         q2: {
           q: "表示されているデッキの確率「B 80%」の意味は？",
-          opts: ["B を示すシグナルの割合", "当たりと一致する確率", "B が当たりに選ばれる確率"],
-          explanation: "デッキの確率に従って、コンピューターが当たりを決めます。",
+          opts: ["B を示すシグナルの割合", "引いたカードと文字が一致する確率", "コンピューターが B を引く確率"],
+          explanation: "デッキの確率に従って、コンピューターがカードを1枚引きます。",
         },
-        q3: {
-          q: "開始時の賞金が同じ2つの回で、どちらもシグナルを2つ見た時点で選びました（1つは高速1秒、もう1つは低速4秒）。②「正解なら」の金額はどうなりますか？",
-          opts: [
-            "同じ：賞金は見たシグナル数だけで減り、待った秒数には依らない",
-            "低速4秒の方が少ない：待った秒数が長いため",
-            "高速1秒の方が少ない：シグナルが速く出るため",
-          ],
-          explanation: `シグナルが1つ出るたびに「正解なら」の金額が${reduction}減ります。減額は見たシグナル数のみで決まり、経過秒数や配信速度には依りません。`,
+        prize_drop: {
+          q: "「正解なら」の金額が減るのはどんなときですか？",
+          opts: ["新しいシグナルが1つ表示されたとき", "新しいシグナルが出ないまま1秒たったとき", "確率バーをクリックしたとき"],
+          explanation: `シグナルが1つ出るたびに、残りの賞金が${reduction}減ります。新しいシグナルが出なければ、待っても確率バーをクリックしても金額は変わりません。`,
         },
         q4: {
           q: "ラウンドが終わるのはいつですか？",
           opts: ["バーを100%にしたとき", "どちらかの選択ボタンを押したとき", "シグナルが届いたとき"],
           explanation: "シグナルが届く前でも、バーを操作しなくても、選択ボタンを押すと終了します。",
         },
-        q5_noinc: {
-          q: "④「どちらが当たりだと思いますか？」のバーに連動する固定ボーナスを受け取る条件はどれですか？",
+        slider_meaning: {
+          q: "バーで入力するパーセントは何を表しますか？",
           opts: [
-            "最後まで参加するだけで定額獲得（バーの位置には依らない）",
-            "最後のバーの位置が当たりカードに近いときだけ支給",
-            "バーを何度もクリックするほど金額が増える",
+            "デッキの中の A と B のカードの割合",
+            "コンピューターが引いたカードが A か B かについて、自分が予想した確率",
+            "これまでに出たシグナルのうち、A と B がそれぞれ占める割合",
           ],
-          explanation: "バーのクリック位置にかかわらず、最後まで参加すると定額が支払われます。",
+          explanation: "バーには自分の予想を記録します。その時点での予想に合う位置をクリックしてください。",
         },
       },
     },
@@ -969,7 +899,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       loadingSignals: "シグナルを読み込み中…",
       drawNextSignal: "次のシグナルを見る",
       zeroSignals: "最初のシグナルが届く前でも、どちらのカードでも選べます。",
-      reportTitle: "どちらが当たりだと思いますか？",
+      reportTitle: "引いたカードはどちらだと思いますか？",
       reportSub: "クリックで即記録。もう一度クリックすると変更できます。",
       effectiveReport: (a, b) => `有効な値　A ${a}% / B ${b}%`,
       priorMarkerLabel: "開始",
@@ -984,9 +914,9 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       chooseBBtn: "停止してカードBを選ぶ",
       feedbackCorrect: "正解です！",
       feedbackIncorrect: "不正解です",
-      feedbackWinner: "当たりのカード",
+      feedbackWinner: "コンピューターが引いたカード",
       feedbackChoice: "あなたの選択",
-      feedbackNetPayoff: "抽選された場合の選択報酬：",
+      feedbackNetPayoff: "この回が選ばれた場合のカードの賞金：",
       feedbackPracticeNote: "（※練習のため実際の報酬には含まれません）",
       nextFinishPractice: "練習を完了する →",
       nextViewSummary: "最終獲得報酬を見る →",
@@ -1000,7 +930,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       basePay: "固定参加報酬",
       choiceBonusTitle: (r) => `カード選択ボーナス（抽選：本番第 ${r} ラウンド）`,
       choiceBonusSub: (chosen, trueCard, signals, initialPrize) =>
-        `選択：カード${chosen}（当たり：カード${trueCard}）｜ シグナル数：${signals}回 ｜ 開始時の賞金：${initialPrize}`,
+        `選択：カード${chosen}（引いたカード：カード${trueCard}）｜ シグナル数：${signals}回 ｜ 開始時の賞金：${initialPrize}`,
       beliefBonusIncTitle: (r) => `バー回答ボーナス（抽選：本番第 ${r} ラウンド）`,
       beliefBonusFlatTitle: "定額バーボーナス（一律報酬）",
       beliefBonusSub: (tSec, pct, score, draw) =>
@@ -1026,7 +956,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       plusBonuses: "+ 表现奖金。",
       consentTitle: "知情同意书",
       consentP1:
-        "您将观察信号，点击概率条报告判断，再选择您认为会中奖的卡。请使用带鼠标或触控板的电脑。",
+        "您将观察信号，点击滑条报告判断，再选择您认为电脑抽到的牌。请使用带鼠标或触控板的电脑。",
       consentP2:
         "参与完全自愿。为了研究和支付报酬，我们会保存您的 ID，以及与其关联的回答、选择、操作时间、语言、窗口大小和中断记录。",
       prolificIdLabel: "Prolific 参与者 ID（已自动识别）",
@@ -1040,18 +970,25 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       preparingBtn: "正在准备实验...",
       startBtn: "进入实验说明 →",
     },
+    practiceIntro: {
+      badge: "理解测试已通过",
+      title: (count) => `接下来是 ${count} 轮练习`,
+      body: (mainCount) => `练习结束后，会先显示提示页，再由您点击进入 ${mainCount} 轮正式实验。`,
+      notice: "请用这几轮熟悉操作。练习结果不影响您的报酬。",
+      button: "进入第 1 轮练习 →",
+    },
     practiceTransition: {
       badge: "练习轮已完成",
       title: "准备开始正式实验",
       body1: (mainCount) =>
         `练习已完成！接下来将进行 ${mainCount} 轮正式实验。`,
-      bullet1: "每一轮正式实验均会参与真实额外现金奖金的随机抽取。",
+      bullet1: "电脑只会从正式实验中抽取一轮来算选卡奖金。",
       startMainBtn: "开始第 1 轮正式实验 →",
     },
     instructions: {
       steps: ["看例子", "界面与报酬", "试玩体验", "理解测试"],
       goal: {
-        title: "找出中奖卡牌",
+        title: "猜猜电脑抽到了哪张牌",
         setup:
           "每套牌有 10 张。电脑会展示其中一套，再从中随机抽出一张，背面朝上。",
         deckTargetNote: "这张藏起来的牌是 A 还是 B？",
@@ -1068,14 +1005,14 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       winner: {
         label: "待猜卡牌",
         guessPrompt: "猜测是 A 还是 B",
-        hiddenNote: "正式轮次中隐藏",
+        hiddenNote: "选卡前看不到",
         again: "重放",
-        explain: (n) => `假设本局选用了这一套（A ${n} 张、B ${10 - n} 张）→ 全部翻背洗牌并抽取 1 张未知卡…`,
+        explain: (n) => `假设本轮选用了这一套（A ${n} 张、B ${10 - n} 张）→ 全部翻背洗牌并抽取 1 张未知卡…`,
         deckCount: (n, letter) => `${n} 张 ${letter} (${n * 10}%)`,
         result: "已随机抽取 1 张隐藏卡！",
         dealPhases: {
           showing: "正在展示套牌构成（请稍候，无需点击）…",
-          flipping: "正在把卡牌全部翻背…",
+          flipping: "正在把牌全部翻到背面…",
           shuffling: "正在洗牌打乱顺序…",
           picking: "正在随机抽取 1 张隐藏卡…",
           moving: "正在锁定本轮隐藏卡…",
@@ -1084,10 +1021,10 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       },
       source: {
         title: "抽出的球为什么能提供线索？",
-        threeDecksLead: "共有 3 套卡牌（每套 10 张），每局选 1 套并告知您，但电脑最终抽出的卡牌未知（点击下方任意一套可切换演示）：",
+        threeDecksLead: "每轮电脑会展示一套牌，再从中抽一张，先不让您看。这里可以点下面任意一套试试。",
         deckName: (i) => `第 ${i} 套`,
-        selectedDeckBadge: "本局选用",
-        progressSteps: ["1. 翻背抽取隐藏卡", "2. 袋内构成与精度", "3. 封住袋口", "4. 抽取 5 个信号"],
+        selectedDeckBadge: "本轮选用",
+        progressSteps: ["1. 抽一张牌", "2. 看看袋里的球", "3. 封住袋口", "4. 抽 5 次球"],
         stageNavLabel: "动画阶段",
         replayStageBtn: "重播本阶段",
         replayAllBtn: "重新开始",
@@ -1096,25 +1033,26 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         replayStageTip: "点击重播此阶段",
         waitToContinue: "完成全部 4 个演示步骤后即可进入下一页",
         cardGoalBadge: "本轮要猜的卡",
-        cardGoalTitle: "这张背面朝上的卡（?）就是本轮的中奖卡",
-        cardGoalBody: "现在您并不知道它是 A 还是 B。接下来看看袋子里的球和精度是如何对应的。",
+        cardGoalTitle: "这就是电脑抽到的那张牌",
+        cardGoalBody: "这张卡先不翻开。袋里放几个 A 球、几个 B 球，就看这张卡是 A 还是 B。",
         coreRuleBadge: "正式实验规则",
         coreRuleText:
           "隐藏的卡决定用哪个袋子。实验时，您能看到套牌的起始概率和每次抽出的字母。",
-        bagRuleTitle: "袋内球数构成与信号精度",
+        sealNote: "刚才展示的是两种示例。本轮用哪个袋子由隐藏卡决定，切换示例不会改变它。",
+        bagRuleTitle: "信号精度是什么意思？",
         bagRuleDetail: (many, few, percent) =>
-          `卡片是 A 就会放进去 ${many} 个 A 球和 ${few} 个干扰球 B；如果卡片是 B 就会放进去 ${many} 个 B 球和 ${few} 个干扰球 A，因此抽出来的信号精度是 ${many}/10，即 ${percent}%。`,
-        exampleCaseBtn: (letter) => `示例：若卡片是 ${letter}`,
+          `如果电脑抽到 A，袋里就有 ${many} 个 A 球和 ${few} 个干扰球 B。如果电脑抽到 B，就有 ${many} 个 B 球和 ${few} 个干扰球 A。每次抽球，球上的字母和牌上的字母相同的概率是 ${many}/10，也就是 ${percent}%。`,
+        exampleCaseBtn: (letter) => `示例：如果是 ${letter}`,
         hiddenBagTitle: "本轮使用的袋子（内容已隐藏）",
         hiddenBagBody: (many, few, percent) =>
-          `袋内对应上方隐藏卡（?），放有 ${many} 个与中奖卡相同的球和 ${few} 个干扰球（精度 ${many}/10 = ${percent}%）。`,
+          `袋里有 ${many} 个球的字母和牌上的一样，另外 ${few} 个是干扰球。每次抽球，球上的字母和牌上的字母相同的概率是 ${percent}%。`,
         caseTitle: (letter) => `${letter} 的袋子（本轮使用）`,
         bagMixShort: (percent, winner, other, many, few) =>
           `信号精度为 ${percent}%，因此这个袋中有 ${many} 个 ${winner} 球和 ${few} 个 ${other} 球。`,
         bagSymmetricRule: (other, percent, many, few) =>
-          `如果改抽 ${other} 为中奖卡（精度 ${percent}%）：袋中则是 ${many} 个 ${other} 球和 ${few} 个 ${other === "A" ? "B" : "A"} 球。`,
+          `如果电脑抽到的是 ${other}（精度 ${percent}%）：袋中则是 ${many} 个 ${other} 球和 ${few} 个 ${other === "A" ? "B" : "A"} 球。`,
         bagClosedLabel: "已隐藏",
-        peekOpenBtn: "揭晓中奖卡与袋子",
+        peekOpenBtn: "看看电脑抽到的牌和袋子",
         peekCloseBtn: "重新隐藏",
         total: (n) => `共 ${n} 个球`,
         number: (n, letter) => `${n} 个 ${letter}`,
@@ -1125,85 +1063,47 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         announce: (n, signal) => `第 ${n} 个信号是 ${signal}。球已放回袋中。`,
         takeawayTitle: "为什么 A 和 B 两种球都可能出现？",
         takeawayBody: (many, few, percent) =>
-          `无论隐藏卡是 A 还是 B，袋子里除了 ${many} 个与中奖卡相同的球之外，都有 ${few} 个干扰球（精度 ${many}/10 = ${percent}%）。因此单个信号只是带噪声的线索，绝非 100% 确定。`,
-        switchBtn: (letter) => `若中奖卡为 ${letter}`,
+          `两种袋子里都有 ${many} 个球和牌上的字母相同，还有 ${few} 个干扰球。所以，电脑抽到 A 牌时，也可能抽出 B 球，反过来也一样。`,
+        switchBtn: (letter) => `如果电脑抽到 ${letter}`,
       },
-      reading: {
-        title: "看到信号后，概率会如何变化？",
-        lead: "判断哪张卡中奖时，需要把两件事结合起来看：① 本局套牌原本的概率；② 收到的信号里 A 和 B 谁更多。",
-        example: "点击下方任意一组信号示例，看看三套牌下各自会怎样变化：",
-        tabLabels: {
-          one: "只收到 1 个 A",
-          pair: "1 A + 1 B（互相抵消）",
-          mixed: "2 A + 1 B（净多 1 个 A）",
-        },
-        badges: {
-          one: ["A 更加占优", "A 占优", "B 仍占优"],
-          pair: ["回到 80 / 20", "回到 50 / 50", "回到 20 / 80"],
-          mixed: ["A 更加占优", "A 占优", "B 仍占优"],
-        },
-        start: "如果本局用的是这套牌",
-        result: "结合信号后的判断",
-        one: [
-          "信号作用：因为 A 的袋子里 A 球更多，看到 1 个「A」会让卡牌 A 中奖的可能性比之前更高。",
-          "这套牌本来就对 A 很有利（8 张 A 对 2 张 B）；再看到 1 个 A 后，A 中奖的可能性更高了。",
-          "套牌本来五五开（5 张 A 对 5 张 B），多出一个 A 线索后，现在 A 更有可能。",
-          "但在这套牌里 B 本来有 8 张、A 只有 2 张（优势很大）；1 个 A 虽让 A 可能性上升，还不足以超过 B，所以 B 依然更有可能。",
-        ],
-        pair: [
-          "信号作用：1 个 A 和 1 个 B 力度相等、互相抵消，相当于没有额外倾向（但看这两个信号依然会减少奖金）。",
-          "正负抵消后，依然保持这套牌原本的 80% A / 20% B。",
-          "正负抵消后，两张卡的可能性回到原本的 50% / 50%。",
-          "正负抵消后，依然保持这套牌原本的 20% A / 80% B。",
-        ],
-        mixed: [
-          "信号作用：其中 1 个 A 和 1 个 B 互相抵消，实际净多出 1 个 A——效果和「只收到 1 个 A」完全相同。",
-          "净多 1 个 A 与原本 8 张 A 的优势叠加，A 更加占优。",
-          "和只看到 1 个 A 一样，现在 A 更有可能。",
-          "净多 1 个 A 缩小了差距，但因为 B 本来占 80% 的优势，目前仍然是 B 更有可能。",
-        ],
-        takeaway: "判断时，请结合本局「套牌的概率」和看到的「全部信号」，点击下方滑条表示您更相信哪张卡。",
-        review: "重温信号判断示例",
-      },
-      signalClue: "每个 A 都是指向卡牌 A 的线索，每个 B 都指向卡牌 B。信号也可能是错的。",
-      practiceReady: "您可以随时直接做选择。每个信号都来自同一个隐藏的袋子，请综合考虑套牌的概率和所有已出现的信号。",
+      practiceReady: "您可以随时选择任意一张卡，包括在第一个信号出现之前。",
       modes: { fast: "快速 · 1秒", slow: "慢速 · 4秒", self_paced: "自主节奏" },
       tips: {
         prior: [
-          "① 套牌的概率（显示含义）",
-          "展示本轮所选套牌的 10 张卡构成与概率比例。信号陆续出现期间，此面板会一直保留在界面上作为基准参考。",
+          "① 这套牌里有什么？",
+          "这里的百分比表示从这 10 张牌中抽到 A 或 B 的机会有多大。",
         ],
         "prior-switch": [
-          "换个例子，试试切换套牌",
-          "在当前引导与试玩中，您可以点击左侧这组按钮切换体验全部 3 套卡牌；正式实验每轮会由系统随机分配其中 1 套，无法手动切换。",
+          "换套牌试试",
+          "点左边的按钮就能换套牌。正式实验中，每轮由电脑随机选一套，您不能自己换。",
         ],
         payoff: [
-          "② 选卡一致奖金（规则与实时金额）",
-          "正式实验随机抽取 1 轮：若您选的卡与电脑抽中的一致，就得当前显示的「若选对」金额（不一致为 $0）。每多出现 1 个信号，该金额都会降低。",
+          "② 选卡奖金怎么算？",
+          "电脑会从正式实验中随机抽一轮。如果那轮您选对了，就拿到选卡时「若选对」显示的金额。选错了，这笔奖金就是 $0。",
         ],
         mode: [
-          "如何获取信号（操作方式）",
-          "在自动倒计时轮次中，系统每 1 秒或 4 秒自动放出一个信号；在自主节奏轮次中，每点击一次「抽取下一个信号」即可获取一条线索。",
+          "信号怎么出现？",
+          "快速模式每 1 秒自动出一个信号，慢速模式每 4 秒出一个。自主节奏下，点一次「抽取下一个信号」就出一个。",
         ],
         signals: [
-          "③ 信号历史与精度（显示含义）",
-          "已观察到的信号球（A 或 B）按时间从左到右排列（最新一项带外框）；右上角显示抽球精度。每多看 1 个信号球，上方「若选对」金额减少 2.2%。",
+          "③ 球上的字母就是信号",
+          "每抽一个球，这里就多一个字母。最新的信号有外框。抽完后，球会放回同一个袋子。",
         ],
         "signals-switch": [
-          "切换信号频率体验",
-          "在当前引导与试玩中，点击左侧这 3 个按钮可体验快速（1秒）、慢速（4秒）和自主节奏；正式实验每轮会随机分配其中 1 种，不可自选。",
+          "试试三种模式",
+          "在左边选「自主节奏」，点一下「抽取下一个信号」，看看上面的奖金怎么变。正式实验中，每轮由电脑指定模式。",
         ],
         forecast: [
-          "④ 您更相信哪个（操作方式）",
-          "点击滑条上任意位置即可表达您更相信 A 还是 B（起点为当前套牌比例；不可拖动，点下瞬间立即记录）。",
+          "④ 您觉得电脑抽到 A 和 B 的可能性各有多大？",
+          "在滑条上点一下，选出您认为合适的百分比。没点之前，电脑用套牌上的百分比作为您的答案。再点一下就能改。",
         ],
         "forecast-bonus": [
-          "滑条奖金说明（额外奖金）",
+          "滑条奖金怎么算？",
           "滑条奖金与您选卡是否正确无关。",
         ],
         choice: [
-          "选择 A 或 B（如何结束本轮）",
-          "无论看了几个信号（哪怕 0 个），点击任一选择按钮即可锁定答案并结束本轮；点击上方滑条不会结束本轮。",
+          "怎么结束这一轮？",
+          "点 A 或 B 按钮，这一轮就结束了，不能再改。第一个信号出现前也可以选。点滑条只会记下您的判断，不会结束这一轮。",
         ],
       },
       retryDemo: "再试玩一轮",
@@ -1213,8 +1113,8 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       fullDemo: "完整体验一轮",
       toPay: "继续理解测试 →",
       reviewTour: "重看界面与报酬",
-      base: (amount, secondBonusTitle) => `固定基础报酬 ${amount}（选错也照常发放）＋ 选卡一致奖金 ＋ ${secondBonusTitle}`,
-      choiceTitle: "选卡一致奖金",
+      base: (amount, secondBonusTitle) => `固定基础报酬 ${amount}（选错也照常发放）＋ 选卡奖金 ＋ ${secondBonusTitle}`,
+      choiceTitle: "选卡奖金",
       choiceRule: "随机抽 1 轮正式实验：若您选的卡牌与电脑抽中的一致，就得右侧「若选对」金额。",
       signalCount: "已看信号数",
       signalCountHint: "直接在 ③ 信号面板中增减信号球，实时查看 ② 选卡奖金的变化：",
@@ -1226,24 +1126,24 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         `当 ③ 中已观察 ${signals} 个信号球时，② 的「若选对」实时变为 ${prize}（若选错则为 $0）。`,
       payBarHint: "直接点击下方实际 ④ 概率预测条，查看不同预测位置对应的奖金中奖概率：",
       payChanceReadout: (pctA, pctB, winA, winB) =>
-        `当前点击位置（A ${pctA}% / B ${pctB}%）：若最终中奖卡是 A，您赢得奖金的概率为 ${winA}%；若中奖卡是 B，概率为 ${winB}%。`,
+        `当前点击位置（A ${pctA}% / B ${pctB}%）：如果电脑抽到 A，您赢得奖金的概率为 ${winA}%；如果电脑抽到 B，概率为 ${winB}%。`,
       payFocusChoiceHint: "重点看 ② 和 ③：信号每放出 1 个，② 的「若选对」收益就会降低。",
-      payFocusForecastHint: "重点看 ④：点击概率条即可记录预测（选择 A 或 B 不影响此项奖金）。",
+      payFocusForecastHint: "重点看 ④：点击滑条即可记录预测（选择 A 或 B 不影响此项奖金）。",
       payShowAllBtn: "全部点亮（自由试玩）",
       prize: "初始奖金",
       right: "若选对",
       wrong: "若选错",
       incTitle: "滑条奖金",
-      flatTitle: "滑条完成奖金",
-      flatRule: (amount) => `完成实验即固定获 ${amount}，与滑条点在哪里无关。`,
+      flatTitle: "固定滑条奖金",
+      flatRule: (amount) => `只要完成实验，就能拿到 ${amount}。滑条点在哪里都一样。`,
       formulaLabel: "具体怎么算？",
-      formula: "中奖概率 = 1 − (b − y)²（b 为该时刻滑条偏向 B 的比例 0~1，首次点击前按套牌概率算；B 中奖 y=1，A 中奖 y=0）。",
+      formula: "中奖概率 = 1 − (b − y)²（b 为该时刻滑条偏向 B 的比例 0~1，首次点击前按套牌概率算；抽到 B 时 y=1，抽到 A 时 y=0）。",
       back: "返回",
       next: "下一步",
       quizHelp: "全部答对 6 题即可开始练习，可重复作答。",
       quizMissingError: "请先选择一个选项再继续。",
       quizWrongError: "请查看上方提示后重新选择。",
-      startingPracticeBtn: "正在开始练习…",
+      checkingAnswersBtn: "正在检查答案…",
       submitQuizBtn: "检查答案",
       quizScreenTag: "对应真实实验界面",
       preview: "预览模式 · 不保存数据也不发放报酬",
@@ -1251,42 +1151,39 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       previewComplete: "预览完成",
       restartPreview: "重新预览",
       questions: {
-        q1: {
-          q: "当前选用套牌的概率为 A 50%、B 50%。您按顺序看到以下信号，可以得出什么结论？",
-          opts: [
-            "A 更有可能，因为最后一个是 A",
-            "B 更有可能，但 A 仍然有可能",
-            "B 肯定是中奖卡",
-          ],
-          explanation: "您共看到 3 个 B 和 2 个 A。每个 A 会与一个 B 相互抵消，整体多出 1 条指向 B 的线索。但 A 仍可能是中奖卡。",
+        bag_mix: {
+          q: `假设电脑这轮抽到了 B 牌，信号精度为 ${accuracyPct}%。袋子里的 10 个球是怎样组成的？`,
+          opts: [`${same} 个 A 球，${different} 个 B 球`, `${different} 个 A 球，${same} 个 B 球`, "5 个 A 球，5 个 B 球"],
+          explanation: `信号精度就是球上的字母和牌上的字母相同的概率。电脑抽到 B 牌时，10 个球中有 ${same} 个 B 球和 ${different} 个 A 球。`,
+        },
+        replacement: {
+          q: "记录一次信号后，电脑在同一轮中怎样抽取下一个球？",
+          opts: ["把抽出的球放回原袋，再从同一个袋子里抽", "不放回抽出的球，从剩下的球里抽", "重新抽一张牌，再从对应的袋子里抽"],
+          explanation: "同一轮里，电脑抽到的牌不会变。每次抽出的球都会放回原袋，下一次仍从同一个袋子里抽。",
         },
         q2: {
           q: "当前显示套牌中 B 的概率为 80%，这个 80% 代表什么？",
-          opts: ["显示 B 的信号比例", "信号与中奖卡一致的概率", "B 被抽中作为中奖卡的概率"],
-          explanation: "套牌的概率决定了电脑以多大的概率将某张卡抽选为中奖卡。",
+          opts: ["显示 B 的信号比例", "信号与电脑抽到的牌一致的概率", "电脑抽到 B 牌的概率"],
+          explanation: "这套牌里有 10 张牌，其中 8 张是 B，所以抽到 B 的概率是 80%。",
         },
-        q3: {
-          q: "两轮初始奖金相同，您都在看到第 2 个信号后选卡：一轮是「快速（1秒）」，另一轮是「慢速（4秒）」。两轮的「若选对」金额相比如何？",
-          opts: [
-            "一样高：奖金只按看到的信号个数减少，与等了几秒无关",
-            "慢速那轮更少：因为等待信号出现的秒数更长",
-            "快速那轮更少：因为信号出现得更密集",
-          ],
-          explanation: `每多看一个信号，剩余「若选对」奖金固定减少 ${reduction}；它只与看到的信号个数有关，与等待了多少秒或信号快慢模式无关。`,
+        prize_drop: {
+          q: "什么情况下，「若选对」的奖金会减少？",
+          opts: ["出现一个新信号", "等了 1 秒，没有新信号出现", "点击一次滑条"],
+          explanation: `每出现一个新信号，剩余奖金就减少 ${reduction}。没有新信号时，等待或点击滑条都不会减少奖金。`,
         },
         q4: {
           q: "什么操作会结束当前这一轮？",
           opts: ["把滑条点到 100%", "点击 A 或 B 的选择按钮", "看到一个信号"],
-          explanation: "无论看了几个信号（哪怕 0 个）或是否点击过滑条，点击任一选择按钮就会立即结束本轮。",
+          explanation: "点 A 或 B 按钮，这一轮就结束了。点滑条只会记下您的判断。",
         },
-        q5_noinc: {
-          q: "关于「④ 您更相信哪个」滑条对应的额外奖金，需要满足什么条件才能拿到？",
+        slider_meaning: {
+          q: "您在滑条上填写的百分比代表什么？",
           opts: [
-            "完成整项研究即可固定获得，与滑条点在哪里无关",
-            "必须把滑条点得非常接近中奖卡才能拿到",
-            "点击滑条的次数越多，奖金就越多",
+            "套牌中 A 和 B 各占多少",
+            "您认为电脑抽到 A 和 B 的可能性各有多大",
+            "已经出现的信号中 A 和 B 各占多少",
           ],
-          explanation: "无论您在滑条上点在哪里，只要完成整项研究即可获得同等固定金额。",
+          explanation: "滑条用来记录您自己的判断。请按照您当时的想法填写。",
         },
       },
     },
@@ -1300,7 +1197,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       beliefBonusFlat: (amtStr) => `滑条奖金：固定 ${amtStr}`,
       basePayBadge: (amtStr) => `固定基础报酬 ${amtStr}（选错也照常发放）`,
       barRailTitle: "滑条奖金",
-      barRailIncHint: (amtStr) => `抽奖 +${amtStr}：按真实把握点击最易拿奖`,
+      barRailIncHint: (amtStr) => `抽奖 +${amtStr}，按自己的判断填写`,
       barRailFlatHint: (amtStr) => `完成实验固定 +${amtStr}`,
       choiceRailNote: "抽 1 轮按此结算",
       priorTitle: "套牌的概率",
@@ -1342,9 +1239,9 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       chooseBBtn: "停止并选择卡牌 B",
       feedbackCorrect: "选择正确！",
       feedbackIncorrect: "选择错误",
-      feedbackWinner: "中奖卡",
+      feedbackWinner: "电脑抽到的牌",
       feedbackChoice: "您的选择",
-      feedbackNetPayoff: "若本轮被抽中的可得奖金：",
+      feedbackNetPayoff: "如果抽中这轮，您的选卡奖金是：",
       feedbackPracticeNote: "（练习轮——不计入真实报酬）",
       nextFinishPractice: "完成练习 →",
       nextViewSummary: "查看最终总报酬 →",
@@ -1358,9 +1255,9 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       basePay: "固定基础报酬",
       choiceBonusTitle: (r) => `选卡奖金（抽中：正式第 ${r} 轮）`,
       choiceBonusSub: (chosen, trueCard, signals, initialPrize) =>
-        `您的选择 ${chosen} · 中奖卡 ${trueCard} · 观察了 ${signals} 个信号 · 初始奖金 ${initialPrize}`,
+        `您的选择 ${chosen} · 电脑抽到的牌 ${trueCard} · 观察了 ${signals} 个信号 · 初始奖金 ${initialPrize}`,
       beliefBonusIncTitle: (r) => `滑条奖金（抽中：正式第 ${r} 轮）`,
-      beliefBonusFlatTitle: "滑条完成奖金（固定金额）",
+      beliefBonusFlatTitle: "固定滑条奖金",
       beliefBonusSub: (tSec, pct, score, draw) =>
         `随机时刻 t* = ${tSec} 秒 | 当时预测 = 卡牌 B ${pct}% | BSR 得分 = ${score} vs 随机抽签 = ${draw}`,
       totalEarnings: "合计总报酬",

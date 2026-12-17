@@ -679,9 +679,9 @@ export default function SignalDraw({
                 {animStage <= 3 && !previewStage ? (
                   <>
                     <div className="w-full rounded-xl border border-indigo-200 bg-indigo-50/75 px-3.5 py-2.5 text-indigo-950">
-                      <div className="text-sm font-bold sm:text-base">{t.bagRuleTitle}</div>
+                      <div className="text-sm font-bold sm:text-base">{animStage === 3 ? t.hiddenBagTitle : t.bagRuleTitle}</div>
                       <p className="mt-1 text-xs font-medium leading-5 text-slate-800 sm:text-sm">
-                        {t.bagRuleDetail(matching, total - matching, percent)}
+                        {animStage === 3 ? t.sealNote : t.bagRuleDetail(matching, total - matching, percent)}
                       </p>
                     </div>
                     {animStage === 2 && (

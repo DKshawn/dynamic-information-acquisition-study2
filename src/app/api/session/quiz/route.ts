@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
   const p = await getParticipantById(participantId);
   if (!p) return NextResponse.json({}, { status: 404 });
   const responses = p.quizResponses ?? [];
-  const key: Record<string, number> = quizKey(p.beliefIncentiveArm);
+  const key: Record<string, number> = quizKey;
   const last = new Map(responses.map(r => [r.question, r.correct]));
   const firstOpen = Object.keys(key).findIndex(k => !last.get(k));
   const position = Object.keys(key).indexOf(question);

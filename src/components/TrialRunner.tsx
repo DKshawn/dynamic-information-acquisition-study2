@@ -46,8 +46,6 @@ const TOUR_ORDER: readonly TourTarget[] = [
 export interface QuizSnapshot {
   signals: ObservedSignalEvent[];
   sliderPercent: number;
-  remainingSec?: string;
-  progressPct?: number;
 }
 
 interface DemoRound {
@@ -199,6 +197,7 @@ export function ProbabilityBar({
   disabled = false,
   showNumberPrefix = true,
   inert = false,
+  readOnly = false,
   onSelectPercent,
 }: {
   lang: Lang;
@@ -207,6 +206,7 @@ export function ProbabilityBar({
   disabled?: boolean;
   showNumberPrefix?: boolean;
   inert?: boolean;
+  readOnly?: boolean;
   onSelectPercent: (value: number) => void;
 }) {
   const t = TRANSLATIONS[lang].trial;
@@ -224,7 +224,7 @@ export function ProbabilityBar({
             {showNumberPrefix && "④ "}
             {t.reportTitle}
           </h3>
-          <p className="text-sm leading-5 text-slate-600">{t.reportSub}</p>
+          {!readOnly && <p className="text-sm leading-5 text-slate-600">{t.reportSub}</p>}
         </div>
         <div className="text-right text-red-800">
           <div className="text-sm sm:text-[15px] font-semibold">{t.cardBChance}</div>
@@ -376,9 +376,9 @@ export default function TrialRunner({
   const signalsObserved = demo?.exampleDraws?.map((signal, i) => ({
     signal, step: i + 1, arrivedAtMs: 0,
   })) ?? observations;
-  const [nextSignalProgressPct, setNextSignalProgressPct] = useState(snapshot?.progressPct ?? 0);
+  const [nextSignalProgressPct, setNextSignalProgressPct] = useState(0);
   const [nextSignalRemainingSec, setNextSignalRemainingSec] = useState(
-    snapshot?.remainingSec ?? ((trial.refreshIntervalMs ?? 1000) / 1000).toFixed(1)
+    ((trial.refreshIntervalMs ?? 1000) / 1000).toFixed(1)
   );
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
@@ -718,25 +718,27 @@ export default function TrialRunner({
           </section>
         </div>
       )}
-      <div className={railGrid}>
-        <div className={`${railMainCol}flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs`}>
-          <span
-            className={`rounded-full px-3.5 py-1 text-sm font-bold uppercase tracking-wide ${
-              trial.isPractice
-                ? "bg-amber-100 text-amber-900"
-                : "bg-slate-900 text-white"
-            }`}
-          >
-            {demo ? guide.demo : (trial.isPractice
-              ? t.practiceBadge(trial.trialIndex, totalInBlock)
-              : t.mainBadge(trial.trialIndex, totalInBlock))}
-          </span>
+      {!snapshot && (
+        <div className={railGrid}>
+          <div className={`${railMainCol}flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs`}>
+            <span
+              className={`rounded-full px-3.5 py-1 text-sm font-bold uppercase tracking-wide ${
+                trial.isPractice
+                  ? "bg-amber-100 text-amber-900"
+                  : "bg-slate-900 text-white"
+              }`}
+            >
+              {demo ? guide.demo : (trial.isPractice
+                ? t.practiceBadge(trial.trialIndex, totalInBlock)
+                : t.mainBadge(trial.trialIndex, totalInBlock))}
+            </span>
 
-          <span className="rounded-full bg-emerald-50 px-3 py-1 text-sm font-semibold text-emerald-900">
-            {t.basePayBadge(formatMoney(EXPERIMENT_CONFIG.basePay, lang))}
-          </span>
+            <span className="rounded-full bg-emerald-50 px-3 py-1 text-sm font-semibold text-emerald-900">
+              {t.basePayBadge(formatMoney(EXPERIMENT_CONFIG.basePay, lang))}
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Row 1: Optional Left Deck Switcher Rail (Tour/Demo only) + Box ① & Box ② */}
       <div className={hasRail ? `${railGrid} md:items-center` : ""}>
@@ -886,11 +888,13 @@ export default function TrialRunner({
               lang={lang}
               signals={signalsObserved}
               accuracy={signalAccuracy}
+              // Reserve the hint row so the choice controls stay still when the first signal arrives.
+              clue={snapshot || (!trial.isPractice && signalsObserved.length > 0) ? "" : undefined}
               feedback={!!feedback}
               guided={demo?.guided}
               inert={!!focus && focus !== "signals" && focus !== "signals-switch"}
             >
-            {feedback || demo?.exampleDraws ? null : buffering ? (
+            {snapshot || feedback || demo?.exampleDraws ? null : buffering ? (
               <span className="text-base font-semibold text-slate-700">{t.loadingSignals}</span>
             ) : trial.supplyMode === "self_paced" ? (
               <button
@@ -949,6 +953,7 @@ export default function TrialRunner({
             {!feedback ? (
               <section className={`${railMainCol}trial-panel`}>
               <ProbabilityBar
+                readOnly={!!snapshot}
                 lang={lang}
                 displayPercent={displayPercent}
                 priorBPct={priorBPct}
