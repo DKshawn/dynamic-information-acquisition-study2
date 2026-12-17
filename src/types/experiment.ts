@@ -69,7 +69,12 @@ export const TRIAL_EVENT_TYPES = [
 export type TrialEventType = (typeof TRIAL_EVENT_TYPES)[number];
 
 export type Viewport = { width: number; height: number };
+export type QuizOrder = Record<string, readonly number[]>;
 export type QuizResponse = {
+  // Zero-based canonical option ID (answer) and screen positions.
+  optionOrder?: readonly number[];
+  displayPosition?: number;
+  correctPosition?: number;
   question: string; answer: number; correct: boolean; receivedAt: string;
 };
 
@@ -187,7 +192,7 @@ export interface ParticipantRecord {
   prngSeed: string;
   trialSchedule: PlannedTrial[];
   studyVersion?: string;
-  clientContext?: Viewport & { languages: ExperimentLanguage[] };
+  clientContext?: Viewport & { languages: ExperimentLanguage[]; quizOrder?: QuizOrder };
   quizResponses?: QuizResponse[];
   quizPassedAt?: string | null;
   quizAttempts: number;

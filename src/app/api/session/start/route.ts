@@ -4,7 +4,7 @@ import { generateTrialPlan } from "@/lib/bayesian";
 import { parseLang } from "@/lib/i18n";
 import { isUuid } from "@/lib/trial-events";
 import { signalBatch } from "@/lib/signal-stream";
-import { studyVersion, visibleTrial } from "@/lib/session";
+import { makeQuizOrder, fixedQuizOrder, studyVersion, visibleTrial } from "@/lib/session";
 import { createParticipant, DuplicateParticipantError, getParticipantById, getTrialsForParticipant, isSupabaseConfigured } from "@/lib/storage";
 import {
   BeliefIncentiveArm,
@@ -68,6 +68,7 @@ export async function POST(req: NextRequest) {
         language: person.language, storageMode: isSupabaseConfigured() ? "supabase" : "local_preview",
         practiceCount: schedule.filter(t => t.isPractice).length,
         mainCount: schedule.filter(t => !t.isPractice).length,
+        quizOrder: person.clientContext?.quizOrder ?? fixedQuizOrder,
         quizPassed: !!person.quizPassedAt, responses: person.quizResponses ?? [],
         trial: visibleTrial(pending), payoutSummary: person.payoutSummary,
       }, { headers: { "Cache-Control": "no-store" } });
@@ -77,7 +78,8 @@ export async function POST(req: NextRequest) {
     const size = (n: unknown) => typeof n === "number" && Number.isInteger(n) && n > 0 && n < 100000 ? n : 0;
     const languages = Array.isArray(body.languages)
       ? body.languages.filter((v: unknown) => v === "en" || v === "zh" || v === "ja").slice(-100) : [];
-    const context = { width: size(body.width), height: size(body.height), languages };
+    const context = { width: size(body.width), height: size(body.height), languages,
+      quizOrder: makeQuizOrder(limit => crypto.randomInt(limit)) };
 
     const prngSeed = `${participantId}-${crypto.randomBytes(6).toString("hex")}`;
     const schedule = (stakeArm: StakeArm) => generateTrialPlan(prngSeed, stakeArm).map((trial) => ({

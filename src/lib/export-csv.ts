@@ -2,6 +2,7 @@ import type {
   ParticipantRecord, PayoutSummary, SavedTrialRecord,
 } from "@/types/experiment";
 import { posteriorFromBalance, isBsrWin } from "@/lib/bayesian";
+import { quizKey } from "@/lib/session";
 import { discountedPrize } from "@/lib/choice";
 import { exportParticipants, exportTrialEvents, exportTrials } from "@/lib/storage";
 
@@ -63,18 +64,37 @@ function bsrFields(payout?: PayoutSummary | null) {
 
 // Keep legacy quiz results separate from the revised questions.
 const quizItems = ["bag_mix", "replacement", "q1", "tilt", "q2", "q3", "prize_drop", "q4", "slider_meaning", "q5_inc", "q5_noinc"] as const;
-const quizColumns = quizItems.flatMap(q => [`${q}_first_answer`, `${q}_first_correct`, `${q}_responses`] as const);
+const quizColumns = quizItems.flatMap(q => [
+  `${q}_first_answer`, `${q}_first_correct`, `${q}_responses`,
+] as const);
+const randomizedColumns = (Object.keys(quizKey) as (keyof typeof quizKey)[]).flatMap(q => [
+  `${q}_option_order`, `${q}_correct_option_id`, `${q}_correct_position`,
+  `${q}_first_option_id`, `${q}_selected_positions`, `${q}_selected_option_ids`,
+] as const);
+
 function quizFields(person: ParticipantRecord) {
-  const fields: Record<string, number | boolean | undefined> = {};
+  const fields: Record<string, number | boolean | number[] | undefined> = {};
   for (const q of quizItems) {
-    const items = person.quizResponses?.filter(r => r.question === q);
-    if (!items?.length) continue;
-    // Store the visible option number in CSV. Raw JSON uses zero-based option indices.
-    fields[q + "_first_answer"] = items[0].answer + 1;
+    const items = person.quizResponses?.filter(r => r.question === q) ?? [];
+    // Export assigned order even for questions that have not been answered.
+    const order = person.clientContext?.quizOrder?.[q] ?? items[0]?.optionOrder;
+    if (order && q in quizKey) {
+      const correctId = quizKey[q as keyof typeof quizKey];
+      fields[q + "_option_order"] = order.map(id => id + 1);
+      fields[q + "_correct_option_id"] = correctId + 1;
+      fields[q + "_correct_position"] = order.indexOf(correctId) + 1;
+    }
+    if (!items.length) continue;
+    const positions = items.map(r => (r.displayPosition ?? r.answer) + 1);
+    fields[q + "_first_answer"] = positions[0];
     fields[q + "_first_correct"] = items[0].correct;
     fields[q + "_responses"] = items.length;
+    fields[q + "_first_option_id"] = items[0].answer + 1;
+    fields[q + "_selected_positions"] = positions;
+    fields[q + "_selected_option_ids"] = items.map(r => r.answer + 1);
   }
-  return fields as Record<`${typeof quizItems[number]}_${"first_answer" | "first_correct" | "responses"}`, number | boolean | undefined>;
+  return fields as Record<typeof quizColumns[number] | typeof randomizedColumns[number],
+    number | boolean | number[] | undefined>;
 }
 
 async function* participantRows() {
@@ -83,6 +103,7 @@ async function* participantRows() {
     yield {
       ...p,
       ...quizFields(p),
+      quizOrderRandomized: !!p.clientContext?.quizOrder,
       language: p.language ?? "en",
       viewportWidth: p.clientContext?.width,
       viewportHeight: p.clientContext?.height,
@@ -252,7 +273,7 @@ export function downloadCsv(table: string, limit?: number) {
         "choiceTrialSignalsCount", "choiceTrialStake", "choiceTrialSignalCostTotal",
         "choiceTrialDiscountFactor", "choiceTrialPrizeAtStop", ...bsrKeys,
         "studyVersion", "viewportWidth", "viewportHeight", "languageHistory", "displayCurrency",
-        "quizPassedAt", "quizErrors", "quizResponses", ...quizColumns,
+        "quizPassedAt", "quizErrors", "quizResponses", ...quizColumns, "quizOrderRandomized", ...randomizedColumns,
         "prngSeed", "trialSchedule", "payoutSummary",
       ]);
     case "trials":

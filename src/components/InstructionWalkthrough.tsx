@@ -8,13 +8,14 @@ import type { BeliefIncentiveArm, ClientTrial, StakeArm } from "@/types/experime
 import { RoundGuide } from "./InstructionDemos";
 import { quizKey } from "@/lib/session";
 import { studyCopy } from "@/lib/study-copy";
-import type { QuizResponse } from "@/types/experiment";
+import type { QuizOrder, QuizResponse } from "@/types/experiment";
 import TrialRunner, { type QuizSnapshot } from "./TrialRunner";
 
 interface InstructionWalkthroughProps {
   lang: Lang;
   beliefIncentiveArm: BeliefIncentiveArm;
   stakeArm: StakeArm;
+  quizOrder: QuizOrder;
   initial?: QuizResponse[];
   onAnswer: (question: string, answer: number, sequence: number) => Promise<boolean | undefined>;
   onComplete: () => void;
@@ -78,15 +79,15 @@ function QuestionScreenPreview({
 const primary = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-indigo-700 px-5 text-sm font-bold text-white shadow-xs hover:bg-indigo-800 disabled:opacity-60";
 
 export default function InstructionWalkthrough({
-  lang, beliefIncentiveArm, stakeArm, initial = [], onAnswer, onComplete,
+  lang, beliefIncentiveArm, stakeArm, quizOrder, initial = [], onAnswer, onComplete,
 }: InstructionWalkthroughProps) {
   const t = TRANSLATIONS[lang].instructions;
   const copy = studyCopy[lang];
   const heading = useRef<HTMLHeadingElement>(null);
   const questions = (Object.keys(quizKey) as QuizId[]).map(id => ({
-    id, item: t.questions[id], correct: quizKey[id],
+    id, item: t.questions[id], correct: quizOrder[id].indexOf(quizKey[id]),
   }));
-  const restored = Object.fromEntries(initial.map(r => [r.question, r.answer]));
+  const restored = Object.fromEntries(initial.map(r => [r.question, r.displayPosition ?? r.answer]));
   const [step, setStep] = useState(initial.length ? 3 : 0);
   const [quizIndex, setQuizIndex] = useState(Math.max(0, questions.findIndex(q => restored[q.id] !== q.correct)));
   const [answers, setAnswers] = useState<Answers>(restored);
@@ -197,7 +198,7 @@ export default function InstructionWalkthrough({
                       <span className="mr-2 text-indigo-700">{quizIndex + 1}.</span>{item.q}
                     </legend>
                     <div className="grid gap-2.5 sm:grid-cols-3">
-                      {item.opts.map((opt, index) => (
+                      {quizOrder[id].map((optionId, index) => (
                         <label key={index} className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border px-3.5 py-2 text-[15px] leading-5 ${
                           review && answers[id] === index
                             ? "border-amber-400 bg-amber-50"
@@ -210,7 +211,7 @@ export default function InstructionWalkthrough({
                           <input type="radio" name={id} value={index} checked={answers[id] === index}
                             onChange={() => setAnswers({ ...answers, [id]: index })}
                             className="size-4 shrink-0 accent-indigo-700" />
-                          {opt}
+                          {item.opts[optionId]}
                         </label>
                       ))}
                     </div>

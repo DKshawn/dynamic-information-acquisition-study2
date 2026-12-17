@@ -69,6 +69,10 @@ class SignalStream(unittest.TestCase):
                           width=1280, height=600, languages=["en", language])
         session = self.post("session/start", **self.entry)
         self.pid = session["participantId"]
+        self.orders = session["quizOrder"]
+        self.assertEqual(set(self.orders), {"bag_mix","replacement","q2","prize_drop","q4","slider_meaning"})
+        for order in self.orders.values():
+            self.assertEqual(sorted(order), [0, 1, 2])
         self.assertNotIn("trials", session)
         self.assertEqual(session["trial"]["signals"], [])
         self.assertNotIn("trueState", session["trial"])
@@ -78,8 +82,13 @@ class SignalStream(unittest.TestCase):
     def pass_quiz(self):
         for seq, (q, a) in enumerate([("bag_mix", 2), ("bag_mix", 1), ("replacement", 0), ("q2", 2),
                                     ("prize_drop", 0), ("q4", 1), ("slider_meaning", 1)], 1):
-            body = dict(participantId=self.pid, sequence=seq, question=q, answer=a)
+            body = dict(participantId=self.pid, sequence=seq, question=q, answer=self.orders[q].index(a))
             res = self.post("session/quiz", **body)
+            if seq == 1:
+                restored = self.post("session/start", **self.entry)
+                self.assertEqual(restored["quizOrder"], self.orders)
+                self.assertEqual(restored["responses"][0]["answer"], a)
+                self.assertEqual(restored["responses"][0]["displayPosition"], body["answer"])
             self.assertEqual(res["correct"], seq != 1)
             self.assertEqual(res["passed"], seq == 7)
             self.assertEqual(self.post("session/quiz", **body), res)
@@ -161,15 +170,27 @@ class SignalStream(unittest.TestCase):
         self.assertEqual(exported["signal_shown"]["viewport_width"], "1280")
         person = self.export("participants")[0]
         self.assertTrue(person["quiz_passed_at"])
-        self.assertEqual(person["bag_mix_first_answer"], "3")
+        self.assertEqual(person["quiz_order_randomized"], "true")
+        for q, correct in zip(["bag_mix","replacement","q2","prize_drop","q4","slider_meaning"],[1,0,2,0,1,1]):
+            order = self.orders[q]
+            ids = [2, 1] if q == "bag_mix" else [correct]
+            positions = [order.index(i) + 1 for i in ids]
+            self.assertEqual(json.loads(person[q + "_option_order"]), [i + 1 for i in order])
+            self.assertEqual(int(person[q + "_correct_position"]), order.index(correct) + 1)
+            self.assertEqual(int(person[q + "_correct_option_id"]), correct + 1)
+            self.assertEqual(int(person[q + "_first_answer"]), positions[0])
+            self.assertEqual(json.loads(person[q + "_selected_positions"]), positions)
+            self.assertEqual(json.loads(person[q + "_selected_option_ids"]), [i + 1 for i in ids])
+            self.assertEqual(person[q + "_first_correct"], "false" if q == "bag_mix" else "true")
+        self.assertEqual(person["bag_mix_first_option_id"], "3")
         self.assertEqual(person["bag_mix_responses"], "2")
-        self.assertEqual(person["replacement_first_answer"], "1")
+        self.assertEqual(person["replacement_first_option_id"], "1")
         self.assertEqual(person["replacement_responses"], "1")
         self.assertEqual(person["q1_first_answer"], "")
         self.assertEqual(person["tilt_first_answer"], "")
-        self.assertEqual(person["prize_drop_first_answer"], "1")
+        self.assertEqual(person["prize_drop_first_option_id"], "1")
         self.assertEqual(person["q3_first_answer"], "")
-        self.assertEqual(person["slider_meaning_first_answer"], "2")
+        self.assertEqual(person["slider_meaning_first_option_id"], "2")
         self.assertEqual(person["slider_meaning_responses"], "1")
         self.assertEqual(person["q5_inc_first_answer"], "")
         self.assertEqual(person["q5_noinc_first_answer"], "")

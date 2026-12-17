@@ -3,6 +3,7 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
+import { makeQuizOrder, fixedQuizOrder } from "@/lib/session";
 import { studyCopy } from "@/lib/study-copy";
 import { cached, journalKey, pendingKey, postJson, remember, type Pending } from "@/lib/client-session";
 import { generateTrialPlan } from "@/lib/bayesian";
@@ -73,6 +74,7 @@ function ExperimentContent() {
   );
   const [completing, setCompleting] = useState(false);
   const [counts, setCounts] = useState({ practice: 3, main: 24 });
+  const [quizOrder, setQuizOrder] = useState(fixedQuizOrder);
   const [responses, setResponses] = useState<QuizResponse[]>([]);
   const langs = useRef<Lang[]>([]);
   const sessionKey = "dia:v2:" + searchParams.toString();
@@ -81,6 +83,10 @@ function ExperimentContent() {
 
   useEffect(() => {
     if (previewGuide) {
+      const key = sessionKey + ":preview-order";
+      const order = cached<typeof fixedQuizOrder>(key) ?? makeQuizOrder(n => Math.floor(Math.random() * n));
+      remember(key, order);
+      setQuizOrder(order);
       setLang(parseLang(urlLang));
       return;
     }
@@ -154,6 +160,7 @@ function ExperimentContent() {
       setBeliefIncentiveArm(data.beliefIncentiveArm);
       setStorageMode(data.storageMode);
       setCounts({ practice: data.practiceCount, main: data.mainCount });
+      setQuizOrder(data.quizOrder ?? fixedQuizOrder);
       setResponses(data.responses);
       if (data.payoutSummary) {
         setPayoutSummary(data.payoutSummary);
@@ -354,6 +361,7 @@ function ExperimentContent() {
           lang={lang}
           beliefIncentiveArm={beliefIncentiveArm}
           stakeArm={practiceTrials[0]?.trial.stakeArm ?? "lower"}
+          quizOrder={quizOrder}
           initial={responses}
           onAnswer={handleAnswer}
           onComplete={() => { setCurrentIdx(0); setPhase("practice_intro"); }}
