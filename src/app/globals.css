@@ -234,41 +234,10 @@ input[type="range"].belief-slider::-moz-range-thumb:active {
   z-index: 1;
   box-shadow: var(--pair-ring);
 }
-.guide-stage[data-tour-step="payoff"] [data-tour="choice"] {
+.guide-stage[data-tour-step="signals-switch"] :is([data-tour="signals"],[data-tour="payoff"]) {
   position: relative;
   z-index: 1;
-  border-radius: 14px;
-  padding: 6px;
-  margin-inline: -6px;
-  margin-bottom: -6px;
-  background: white;
-  box-shadow: var(--pair-ring);
-}
-.guide-stage:is([data-tour-step="signals"], [data-tour-step="payoff"]) .guide-hole {
-  box-shadow: var(--pair-ring), 0 0 0 200vmax rgb(15 23 42 / 0.67);
-}
-.guide-choice-hint {
-  position: absolute;
-  z-index: 2;
-  visibility: hidden;
-  transform: translate(-50%, -100%);
-  background: white;
-  color: #15803d;
-  padding: 8px 14px;
-  border-radius: 12px;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 700;
-  white-space: nowrap;
-  box-shadow: 0 8px 20px rgb(15 23 42 / .2);
-}
-.guide-choice-hint svg {
-  position: absolute;
-  left: 50%;
-  top: 100%;
-  transform: translateX(-50%);
-  color: white;
-  filter: drop-shadow(0 2px 3px rgb(15 23 42 / .35));
+  box-shadow: 0 0 0 2px #fff, 0 0 0 6px #22c55e;
 }
 /* Reserve the prior panel's space without leaving just one card visible beside the note. */
 .guide-stage[data-tour-step="signals"] [data-tour="prior"],
@@ -316,7 +285,7 @@ input[type="range"].belief-slider::-moz-range-thumb:active {
   background: white;
   box-shadow: 0 12px 32px rgb(15 23 42 / .18);
 }
-.guide-tip[data-focus="signals"] {
+.guide-tip[data-focus="signals"], .guide-tip[data-focus="signals-switch"] {
   width: min(524px, calc(100% - 20px));
   padding-block: 12px;
 }
@@ -382,4 +351,92 @@ input[type="range"].belief-slider::-moz-range-thumb:active {
   .guide-stage [data-tour="feedback"] > * { margin-block-end: 8px; }
   .guide-stage [data-tour="feedback"] > :last-child { margin-block-end: 0; }
   .guide-tip { padding-block: 12px; }
+}
+
+/* Keep both stop controls visible at a short laptop viewport. */
+.trial-page:has([data-tour="choice"]) > :first-child { display: none; }
+.trial-page:has([data-tour="choice"]) { padding-block: clamp(4px, 1.5vh, 16px); }
+.trial-page .trial-board > :first-child > div { padding-block: 5px; }
+@media (max-height: 760px) {
+  .trial-page .trial-board { --trial-gap: 7px; --panel-y: 7px; }
+  .trial-page .trial-panel { padding-block: 7px; }
+  .trial-page [data-tour="choice"] { margin-top: 6px; }
+  .trial-page [data-tour="choice"] button { height: 46px; }
+  .trial-page [data-tour="payoff"] > .grid { margin-block: 5px; }
+  .trial-page [data-tour="payoff"] > .grid > div { padding-block: 6px; }
+}
+@media (max-height: 670px) {
+  .trial-page:has([data-tour="choice"]) { padding-block: 4px; }
+  .trial-page .trial-board { --trial-gap: 5px; }
+  .trial-page .trial-panel { padding-block: 5px; }
+  .trial-page [data-tour="prior"] > [aria-hidden="true"].grid { display:none; }
+  .trial-page [data-tour="prior"] > .flex { margin-block: 2px; }
+  .trial-page [data-tour="forecast"] .text-3xl { font-size: 24px; }
+  .trial-page [data-tour="mode"] { height: 39px; }
+  .trial-page .signal-grid { --cell: 31px; margin-top: 3px; }
+  .trial-page [data-tour="payoff"] strong { font-size: 20px; }
+  .trial-page [data-tour="feedback"] { padding-block: 10px; }
+  .trial-page [data-tour="feedback"] > * { margin-block-end: 5px; }
+}
+@media (min-width: 768px) and (max-width: 960px) {
+  .trial-page .trial-panel { padding-inline: 10px; }
+  .trial-page [data-tour="payoff"] strong { font-size:18px; }
+  .trial-page [data-tour="payoff"] > .grid > div { padding-inline: 5px; }
+}
+
+@media (max-height: 670px) {
+  .guide-stage:has(.guide-tip) { padding-bottom: 38px; }
+  .guide-tip:is([data-focus="signals"],[data-focus="signals-switch"]) {
+    width: min(580px, calc(100% - 20px));
+    padding-block: 9px;
+  }
+  .guide-tip > p { line-height: 1.35; }
+}
+
+/* The first guide step keeps both destinations bright while the example lands. */
+[data-linked-example] [data-tour="prior"] {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0 0 2px white, 0 0 0 7px #22c55e;
+}
+[data-linked-example] .guide-tip { width: min(540px, calc(100% - 20px)); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-source-demo] .example-deck,
+  [data-linked-example] [data-deck-pips] { view-transition-name: example-deck; }
+  :is([data-source-demo], [data-linked-example]) .signal-grid li > span:last-child {
+    view-transition-name: var(--draw-name, none);
+  }
+  ::view-transition-group(example-deck) {
+    animation-duration: 850ms;
+    animation-timing-function: cubic-bezier(.25,.7,.2,1);
+  }
+  ::view-transition-old(root) { animation-duration: 480ms; }
+  ::view-transition-new(root) { animation-duration: 650ms; }
+  :is([data-source-demo], [data-linked-example]) .signal-grid li:nth-child(1) { --draw-name: example-ball-1; }
+  ::view-transition-group(example-ball-1) { animation-delay: 285ms; }
+  :is([data-source-demo], [data-linked-example]) .signal-grid li:nth-child(2) { --draw-name: example-ball-2; }
+  ::view-transition-group(example-ball-2) { animation-delay: 360ms; }
+  :is([data-source-demo], [data-linked-example]) .signal-grid li:nth-child(3) { --draw-name: example-ball-3; }
+  ::view-transition-group(example-ball-3) { animation-delay: 435ms; }
+  :is([data-source-demo], [data-linked-example]) .signal-grid li:nth-child(4) { --draw-name: example-ball-4; }
+  ::view-transition-group(example-ball-4) { animation-delay: 510ms; }
+  :is([data-source-demo], [data-linked-example]) .signal-grid li:nth-child(5) { --draw-name: example-ball-5; }
+  ::view-transition-group(example-ball-5) { animation-delay: 585ms; }
+  ::view-transition-group(example-ball-1),
+  ::view-transition-group(example-ball-2),
+  ::view-transition-group(example-ball-3),
+  ::view-transition-group(example-ball-4),
+  ::view-transition-group(example-ball-5) {
+    animation-duration: 740ms;
+    animation-fill-mode: both;
+    animation-timing-function: cubic-bezier(.3,.1,.2,1);
+  }
+}
+
+/* Keep the path clear until the fifth ball has reached its slot. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-linked-example] .guide-tip { view-transition-name: example-note; }
+  ::view-transition-new(example-note) {
+    animation: guide-appear 180ms ease-out 1325ms both;
+  }
 }

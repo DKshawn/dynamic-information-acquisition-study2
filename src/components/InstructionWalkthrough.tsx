@@ -6,18 +6,21 @@ import { EXPERIMENT_CONFIG } from "@/config/experiment";
 import { Lang, TRANSLATIONS } from "@/lib/i18n";
 import type { BeliefIncentiveArm, ClientTrial, ObservedSignalEvent, StakeArm, SupplyMode } from "@/types/experiment";
 import { RoundGuide } from "./InstructionDemos";
-import SignalReading from "./SignalReading";
+import { studyCopy } from "@/lib/study-copy";
+import type { QuizResponse } from "@/types/experiment";
 import TrialRunner, { type QuizSnapshot } from "./TrialRunner";
 
 interface InstructionWalkthroughProps {
   lang: Lang;
   beliefIncentiveArm: BeliefIncentiveArm;
   stakeArm: StakeArm;
-  onComplete: (quizAttempts: number) => Promise<void>;
+  initial?: QuizResponse[];
+  onAnswer: (question: string, answer: number, sequence: number) => Promise<boolean | undefined>;
+  onComplete: () => void;
 }
 
 type Answers = Record<string, number>;
-type QuizId = "q1" | "q2" | "q3" | "q4" | "q5_inc" | "q5_noinc";
+type QuizId = "tilt" | "q1" | "q2" | "q3" | "q4" | "q5_inc" | "q5_noinc";
 
 function makeQuizSignals(seq: ("A" | "B")[]): ObservedSignalEvent[] {
   return seq.map((signal, idx) => ({
@@ -113,26 +116,30 @@ function QuestionScreenPreview({
 const primary = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-indigo-700 px-5 text-sm font-bold text-white shadow-xs hover:bg-indigo-800 disabled:opacity-60";
 
 export default function InstructionWalkthrough({
-  lang, beliefIncentiveArm, stakeArm, onComplete,
+  lang, beliefIncentiveArm, stakeArm, initial = [], onAnswer, onComplete,
 }: InstructionWalkthroughProps) {
   const t = TRANSLATIONS[lang].instructions;
   const incentivized = beliefIncentiveArm === "incentivized";
-  const [step, setStep] = useState(0);
-  const [quizIndex, setQuizIndex] = useState(0);
-  const [answers, setAnswers] = useState<Answers>({});
-  const [checked, setChecked] = useState<Answers | null>(null);
-  const [attempts, setAttempts] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
+  const copy = studyCopy[lang];
   const heading = useRef<HTMLHeadingElement>(null);
-  const questions: { id: QuizId; item: typeof t.questions.q1; correct: number }[] = [
+  const questions: { id: QuizId; item: { q: string; opts: string[]; explanation: string }; correct: number }[] = [
     { id: "q1", item: t.questions.q1, correct: 1 },
+    { id: "tilt", item: copy.tilt, correct: 0 },
     { id: "q2", item: t.questions.q2, correct: 2 },
     { id: "q3", item: t.questions.q3, correct: 0 },
     { id: "q4", item: t.questions.q4, correct: 1 },
     incentivized
-      ? { id: "q5_inc", item: t.questions.q5_inc, correct: 1 }
+      ? { id: "q5_inc", item: copy.bonus, correct: 1 }
       : { id: "q5_noinc", item: t.questions.q5_noinc, correct: 0 },
   ];
+  const restored = Object.fromEntries(initial.map(r => [r.question, r.answer]));
+  const [step, setStep] = useState(initial.length ? 3 : 0);
+  const [quizIndex, setQuizIndex] = useState(Math.max(0, questions.findIndex(q => restored[q.id] !== q.correct)));
+  const [answers, setAnswers] = useState<Answers>(restored);
+  const [checked, setChecked] = useState<Answers>(restored);
+  const [sequence, setSequence] = useState(initial.length + 1);
+  const [submitting, setSubmitting] = useState(false);
+  const [failed, setFailed] = useState(false);
   const currentQ = questions[quizIndex];
   const missingCurrent = answers[currentQ.id] === undefined;
   const wrongCurrent =
@@ -156,23 +163,20 @@ export default function InstructionWalkthrough({
       setChecked({ ...(checked ?? {}), [id]: -1 });
       return;
     }
-    if (selected !== correct) {
-      setChecked({ ...(checked ?? {}), [id]: selected });
-      setAttempts((a) => a + 1);
-      return;
-    }
-    if (quizIndex < questions.length - 1) {
-      setQuizIndex((idx) => idx + 1);
-      return;
-    }
-    const invalidIdx = questions.findIndex((q) => answers[q.id] !== q.correct);
-    if (invalidIdx !== -1) {
-      setQuizIndex(invalidIdx);
-      return;
-    }
     setSubmitting(true);
     try {
-      await onComplete(attempts + 1);
+      const passed = await onAnswer(id, selected, sequence);
+      setFailed(false);
+      setSequence(n => n + 1);
+      setChecked({ ...checked, [id]: selected });
+      if (selected !== correct) return;
+      if (passed || (passed === undefined && quizIndex === questions.length - 1)) {
+        onComplete();
+      } else {
+        setQuizIndex(i => Math.min(i + 1, questions.length - 1));
+      }
+    } catch {
+      setFailed(true);
     } finally {
       setSubmitting(false);
     }
@@ -232,12 +236,19 @@ export default function InstructionWalkthrough({
                 const { id, item } = currentQ;
                 const review = wrongCurrent || missingFlagged;
                 return (
-                  <fieldset id={id} tabIndex={-1} disabled={submitting}
+                  <fieldset id={id} tabIndex={-1} disabled={submitting || failed}
                     aria-describedby={wrongCurrent ? `${id}-help` : undefined}
                     className="min-w-0 outline-none">
                     <legend className="mb-2.5 text-base font-bold leading-6 text-slate-900 sm:text-lg">
                       <span className="mr-2 text-indigo-700">{quizIndex + 1}.</span>{item.q}
                     </legend>
+                    {(id === "q1" || id === "tilt") && (
+                      <div className="mb-3 flex items-center gap-2 rounded-lg bg-slate-50 p-2">
+                        <span className="mr-1 text-sm font-semibold">{TRANSLATIONS[lang].trial.signalsTitle}</span>
+                        {(id === "q1" ? ["B","A","B","B","A"] : ["A"]).map((letter,i) =>
+                          <span key={i} className={`grid size-8 place-items-center rounded-full text-base font-bold text-white ${letter === "A" ? "bg-blue-700" : "bg-red-700"}`}>{letter}</span>)}
+                      </div>
+                    )}
                     <div className="grid gap-2.5 sm:grid-cols-3">
                       {item.opts.map((opt, index) => (
                         <label key={index} className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border px-3.5 py-2 text-[15px] leading-5 ${
@@ -261,12 +272,7 @@ export default function InstructionWalkthrough({
                         {item.explanation}
                       </p>
                     )}
-                    {wrongCurrent && id === "q1" && (
-                      <details className="mt-2 rounded-xl border border-slate-200 bg-white px-3 text-sm">
-                        <summary className="cursor-pointer py-2 font-semibold text-indigo-800">{t.reading.review}</summary>
-                        <div className="pb-3"><SignalReading lang={lang} initial="mixed" /></div>
-                      </details>
-                    )}
+                    {failed && <p className="mt-3 text-red-800" role="alert">{copy.offline}</p>}
                     {review && (
                       <p role="alert" className="mt-2 text-sm font-semibold text-amber-900">
                         {missingFlagged ? t.quizMissingError : t.quizWrongError}
@@ -280,14 +286,14 @@ export default function InstructionWalkthrough({
             <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-4 py-2.5 sm:px-6">
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || failed}
                 onClick={() => (quizIndex > 0 ? setQuizIndex((idx) => idx - 1) : setStep(step - 1))}
                 className="inline-flex min-h-10 items-center gap-2 rounded-xl px-3 text-base font-semibold text-slate-600 hover:bg-slate-50"
               >
                 <ArrowLeft size={18} />{t.back}
               </button>
               <button type="button" key="submit" onClick={checkAnswers} disabled={submitting} className={primary}>
-                {quizIndex < questions.length - 1
+                {failed ? copy.retry : quizIndex < questions.length - 1
                   ? t.next
                   : submitting
                     ? t.startingPracticeBtn
@@ -298,13 +304,16 @@ export default function InstructionWalkthrough({
           </>
         )}
       </div>
-      {step === 3 && (
-        <QuestionScreenPreview
-          id={currentQ.id}
-          lang={lang}
-          beliefIncentiveArm={beliefIncentiveArm}
-          stakeArm={stakeArm}
-        />
+      {step === 3 && currentQ.id !== "tilt" && (
+        <section key={currentQ.id} className="mx-auto mt-3 max-w-[1104px]">
+          <h2 className="text-sm font-semibold text-slate-700">{copy.example}</h2>
+          <QuestionScreenPreview
+            id={currentQ.id}
+            lang={lang}
+            beliefIncentiveArm={beliefIncentiveArm}
+            stakeArm={stakeArm}
+          />
+        </section>
       )}
     </>
   );

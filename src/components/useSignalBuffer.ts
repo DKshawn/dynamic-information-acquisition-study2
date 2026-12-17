@@ -6,9 +6,9 @@ import type { CardOption, ClientTrial } from "@/types/experiment";
 
 // TrialRunner is keyed by round. Refills are speculative, never counted as observations.
 export function useSignalBuffer(trial: ClientTrial, participantId: string | undefined,
-  observed: number, ended: boolean) {
-  const [buffer, setBuffer] = useState(trial.signals);
-  const offset = buffer.length;
+  observed: number, ended: boolean, initial: CardOption[] = trial.signals) {
+  const [buffer, setBuffer] = useState(initial);
+  const offset = Math.floor(buffer.length / EXPERIMENT_CONFIG.signalBatchSize) * EXPERIMENT_CONFIG.signalBatchSize;
   const needsMore = !ended && offset - observed <= EXPERIMENT_CONFIG.signalBatchSize / 2;
 
   useEffect(() => {
@@ -33,7 +33,7 @@ export function useSignalBuffer(trial: ClientTrial, participantId: string | unde
             data.signals.some((s: CardOption) => s !== "A" && s !== "B")) {
           throw new Error("Invalid signal buffer");
         }
-        if (!closed) setBuffer(prev => prev.length === offset ? prev.concat(data.signals) : prev);
+        if (!closed) setBuffer(prev => prev.slice(0, offset).concat(data.signals));
       } catch {
         if (!closed) retry = window.setTimeout(refill, 1500);
       } finally {

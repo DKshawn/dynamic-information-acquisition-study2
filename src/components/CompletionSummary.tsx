@@ -81,7 +81,7 @@ export default function CompletionSummary({
             payout.bsrScore != null && payout.bsrRandomDraw != null && (
               <p className="text-sm text-slate-500">
                 {t.beliefBonusSub(
-                  (payout.beliefEvalTimeMs! / 1000).toFixed(2),
+                  (payout.beliefEvalTimeMs! / 1000).toFixed(3),
                   Math.round((payout.beliefReportAtEval ?? 0) * 100),
                   payout.bsrScore.toFixed(4),
                   payout.bsrRandomDraw.toFixed(4)

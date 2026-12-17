@@ -62,9 +62,16 @@ export const TRIAL_EVENT_TYPES = [
   "page_hide",
   "save_failed",
   "trial_saved",
+  "signal_shown", "report_click", "viewport_change", "attempt_resumed",
+  "buffer_ready", "buffer_wait", "buffer_end",
 ] as const;
 
 export type TrialEventType = (typeof TRIAL_EVENT_TYPES)[number];
+
+export type Viewport = { width: number; height: number };
+export type QuizResponse = {
+  question: string; answer: number; correct: boolean; receivedAt: string;
+};
 
 export interface TrialEvent {
   sequence: number;
@@ -74,6 +81,11 @@ export interface TrialEvent {
   signalStep: number;
   card?: CardOption;
   pagePersisted?: boolean;
+  viewportWidth?: number;
+  viewportHeight?: number;
+  signal?: CardOption;
+  reportB?: number;
+  bufferThrough?: number;
 }
 
 export interface TrialEventBatch {
@@ -174,6 +186,10 @@ export interface ParticipantRecord {
   stakeArm?: StakeArm | null;
   prngSeed: string;
   trialSchedule: PlannedTrial[];
+  studyVersion?: string;
+  clientContext?: Viewport & { languages: ExperimentLanguage[] };
+  quizResponses?: QuizResponse[];
+  quizPassedAt?: string | null;
   quizAttempts: number;
   consentAcceptedAt: string | null;
   completedAt: string | null;

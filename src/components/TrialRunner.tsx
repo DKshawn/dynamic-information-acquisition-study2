@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { studyCopy } from "@/lib/study-copy";
+import { cached, journalKey, pendingKey, postJson, remember, type Pending } from "@/lib/client-session";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
 import { formatMoney, Lang, TRANSLATIONS } from "@/lib/i18n";
 import SignalPanel from "./SignalPanel";
-import { DeckPips } from "./SignalSource";
+import { CardFace, DeckPips } from "./SignalSource";
 import { useSignalBuffer } from "./useSignalBuffer";
 import { choicePayoff } from "@/lib/choice";
 import { createTrialEventRecorder } from "@/lib/trial-events";
@@ -15,7 +17,7 @@ import {
   CommittedRevision,
   ObservedSignalEvent,
   SliderLogEvent,
-  SupplyMode,
+  SupplyMode, TrialEvent, TrialSubmissionPayload,
 } from "@/types/experiment";
 
 export type TourTarget =
@@ -49,6 +51,7 @@ export interface QuizSnapshot {
 }
 
 interface DemoRound {
+  exampleDraws?: CardOption[];
   winner: CardOption;
   focus?: TourTarget;
   guided: boolean;
@@ -309,19 +312,26 @@ type TrialRunnerProps = {
   beliefIncentiveArm: BeliefIncentiveArm;
   totalInBlock: number;
   practiceOverview?: string;
-  onTrialFinished: () => void;
+  onTrialFinished: (next?: ClientTrial | null) => void;
 } & (
   | (ScheduledRound & { demo?: never; snapshot?: never })
   | { trial: ClientTrial; participantId?: never; previewWinner?: never; demo: DemoRound; snapshot?: never }
   | { trial: ClientTrial; participantId?: never; previewWinner?: never; demo?: never; snapshot: QuizSnapshot }
 );
 
+type Checkpoint = Pick<TrialSubmissionPayload, "signalsObserved" | "committedRevisions" | "sliderEvents" | "finalReport"> & {
+  active: number; elapsed: number; recordedAt: number; tick: number; paused: boolean;
+};
+function fits() {
+  return window.innerHeight >= 560 && window.innerWidth >= 768;
+}
+
 interface FeedbackState {
+  nextTrial?: ClientTrial | null;
   trueState: CardOption;
   chosenCard: CardOption;
   isCorrect: boolean;
   choiceNetPayoff: number;
-  signalsCount: number;
 }
 
 export default function TrialRunner({
@@ -336,6 +346,16 @@ export default function TrialRunner({
   previewWinner,
   snapshot,
 }: TrialRunnerProps) {
+  const copy = studyCopy[lang];
+  const key = participantId ? journalKey(participantId, trial) : "";
+  const [restore] = useState(() => key ? cached<Checkpoint>(key) : undefined);
+  const [pending] = useState(() => participantId ? cached<Pending>(pendingKey(participantId)) : undefined);
+  const locked = useRef<TrialSubmissionPayload | undefined>(pending?.body);
+  const [conflict, setConflict] = useState(false);
+  const [canFit, setCanFit] = useState(true);
+  const [paused, setPaused] = useState(false);
+  const pausedAt = useRef<number | null>(null);
+  const excluded = useRef(0);
   const { trial: t, instructions: guide } = TRANSLATIONS[lang];
   const localWinner = demo?.winner ?? previewWinner;
   const simulated = localWinner !== undefined || Boolean(snapshot);
@@ -351,7 +371,11 @@ export default function TrialRunner({
   const freezeIllustration = Boolean(snapshot) || (demo?.guided && focus !== "signals" && focus !== "signals-switch");
   const [hasStarted, setHasStarted] = useState(Boolean(demo) || Boolean(snapshot));
   const [sliderPercent, setSliderPercent] = useState(snapshot ? snapshot.sliderPercent : Math.round(trial.priorB * 100));
-  const [signalsObserved, setSignalsObserved] = useState<ObservedSignalEvent[]>(snapshot ? snapshot.signals : []);
+  const [observations, setSignalsObserved] = useState<ObservedSignalEvent[]>(snapshot ? snapshot.signals : []);
+  // This frozen illustration never enters the timer, event log or payout submission.
+  const signalsObserved = demo?.exampleDraws?.map((signal, i) => ({
+    signal, step: i + 1, arrivedAtMs: 0,
+  })) ?? observations;
   const [nextSignalProgressPct, setNextSignalProgressPct] = useState(snapshot?.progressPct ?? 0);
   const [nextSignalRemainingSec, setNextSignalRemainingSec] = useState(
     snapshot?.remainingSec ?? ((trial.refreshIntervalMs ?? 1000) / 1000).toFixed(1)
@@ -370,9 +394,10 @@ export default function TrialRunner({
   const trialEventsRef = useRef<ReturnType<typeof createTrialEventRecorder> | null>(null);
 
   const getActiveElapsedMs = (at = performance.now()) =>
-    Math.max(0, Math.round(at - trialStartPerfRef.current));
+    Math.max(0, Math.round((pausedAt.current ?? at) - trialStartPerfRef.current - excluded.current));
 
-  const buffer = useSignalBuffer(trial, participantId, signalsObserved.length, !!feedback);
+  const buffer = useSignalBuffer(trial, participantId, signalsObserved.length, !!feedback || !!locked.current,
+    restore?.signalsObserved.map(s => s.signal));
   const buffering = !simulated && signalsObserved.length >= buffer.length;
   const lastTickRef = useRef(0);
 
@@ -388,34 +413,70 @@ export default function TrialRunner({
     const updated = [...current, { step: current.length + 1, signal, arrivedAtMs }];
     signalsObservedRef.current = updated;
     setSignalsObserved(updated);
+    trialEventsRef.current?.record("signal_shown", { signal }, trialStartPerfRef.current + excluded.current + arrivedAtMs);
     return true;
   }, [buffer, localWinner, trial.signalDiagnosticity]);
 
   useEffect(() => {
-    if (simulated) return;
-
-    const onVisibility = () => {
-      trialEventsRef.current?.record(
-        document.hidden ? "visibility_hidden" : "visibility_visible"
-      );
+    if (demo || snapshot) return;
+    window.scrollTo(0, 0);
+    const sync = () => {
+      const fit = fits();
+      setCanFit(fit);
+      if (hasEndedRef.current || !hasStarted) return;
+      const at = performance.now();
+      if (!fit || document.hidden) {
+        if (pausedAt.current !== null) return;
+        pausedAt.current = at;
+        setPaused(true);
+        trialEventsRef.current?.record("pause_start", {}, at);
+      } else if (pausedAt.current !== null) {
+        excluded.current += at - pausedAt.current;
+        pausedAt.current = null;
+        setPaused(false);
+        trialEventsRef.current?.record("pause_end", {}, at);
+      }
     };
-    const onBlur = () => trialEventsRef.current?.record("window_blur");
-    const onFocus = () => trialEventsRef.current?.record("window_focus");
-    const onPageHide = (event: PageTransitionEvent) => {
-      trialEventsRef.current?.record("page_hide", { pagePersisted: event.persisted });
+    const visibility = () => {
+      sync();
+      trialEventsRef.current?.record(document.hidden ? "visibility_hidden" : "visibility_visible");
     };
-
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("blur", onBlur);
-    window.addEventListener("focus", onFocus);
-    window.addEventListener("pagehide", onPageHide);
+    const resize = () => {
+      sync();
+      trialEventsRef.current?.record("viewport_change");
+    };
+    const blur = () => trialEventsRef.current?.record("window_blur");
+    const focusWindow = () => trialEventsRef.current?.record("window_focus");
+    const hide = (e: PageTransitionEvent) => {
+      trialEventsRef.current?.record("page_hide", { pagePersisted: e.persisted });
+    };
+    sync();
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("resize", resize);
+    window.addEventListener("blur", blur);
+    window.addEventListener("focus", focusWindow);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", sync);
     return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("blur", onBlur);
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("resize", resize);
+      window.removeEventListener("blur", blur);
+      window.removeEventListener("focus", focusWindow);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", sync);
     };
-  }, [simulated]);
+  }, [!!demo, !!snapshot, hasStarted]);
+
+  useEffect(() => {
+    if (hasStarted && buffer.length) trialEventsRef.current?.record("buffer_ready", { bufferThrough: buffer.length });
+  }, [hasStarted, buffer.length]);
+
+  const waiting = useRef(false);
+  useEffect(() => {
+    if (!hasStarted || feedback || hasEndedRef.current || waiting.current === buffering) return;
+    waiting.current = buffering;
+    trialEventsRef.current?.record(buffering ? "buffer_wait" : "buffer_end");
+  }, [buffering, hasStarted, feedback]);
 
   // Start automatic signal timer & smooth countdown bar ONLY after Start Round is clicked
   useEffect(() => {
@@ -431,8 +492,8 @@ export default function TrialRunner({
       lastTickRef.current = 0;
     }
     const pollerId = window.setInterval(() => {
-      if (hasEndedRef.current) return;
-      const activeMs = Math.max(0, performance.now() - trialStartPerfRef.current);
+      if (hasEndedRef.current || pausedAt.current !== null || document.hidden) return;
+      const activeMs = getActiveElapsedMs();
       const prevTargetMs = lastTickRef.current;
       const nextTargetMs = prevTargetMs + intervalMs;
 
@@ -462,8 +523,26 @@ export default function TrialRunner({
   }, [hasStarted, trial, freezeIllustration, demo?.guided, feedback, revealSignal]);
 
   const handleStartRound = () => {
-    if (trialEventsRef.current || hasStarted) return;
-    const startedAt = performance.now();
+    if (trialEventsRef.current || hasStarted || !fits() || document.hidden) return;
+    const past = restore ? restore.elapsed + Math.max(0, Date.now() - restore.recordedAt) : 0;
+    const startedAt = performance.now() - past;
+    excluded.current = past - (restore?.active ?? 0);
+    const checkpoint = pending?.body ?? restore;
+    if (checkpoint) {
+      signalsObservedRef.current = checkpoint.signalsObserved;
+      sliderEventsRef.current = checkpoint.sliderEvents;
+      committedRevisionsRef.current = checkpoint.committedRevisions;
+      lastCommittedRef.current = checkpoint.finalReport;
+      setSliderPercent(Math.round(checkpoint.finalReport * 100));
+      setSignalsObserved(checkpoint.signalsObserved);
+      lastTickRef.current = Math.max(restore?.tick ?? 0,
+        checkpoint.signalsObserved.length * (trial.refreshIntervalMs ?? 0));
+    }
+    if (pending) {
+      hasEndedRef.current = true;
+      decisionActiveTimeRef.current = pending.body.stoppingTimeMs;
+      setErrorMsg(copy.frozen);
+    }
     trialStartPerfRef.current = startedAt;
     if (participantId === undefined) {
       setHasStarted(true);
@@ -476,13 +555,24 @@ export default function TrialRunner({
       (at) => ({
         activeTimeMs: decisionActiveTimeRef.current ?? getActiveElapsedMs(at),
         signalStep: signalsObservedRef.current.length,
-      })
+      }),
+      key,
+      (event: TrialEvent) => {
+        if (event.eventType === "trial_saved") return remember(key);
+        remember(key, {
+          recordedAt: Date.now(), elapsed: event.elapsedTimeMs, active: event.activeTimeMs,
+          signalsObserved: signalsObservedRef.current, sliderEvents: sliderEventsRef.current,
+          committedRevisions: committedRevisionsRef.current, finalReport: lastCommittedRef.current,
+          tick: lastTickRef.current, paused: pausedAt.current !== null,
+        } satisfies Checkpoint);
+      }
     );
+    if (restore?.paused && !pending) trialEventsRef.current.record("pause_end");
     setHasStarted(true);
   };
 
   const handleDrawSelfPacedSignal = () => {
-    if (freezeIllustration || !hasStarted || hasEndedRef.current || feedback) return;
+    if (pausedAt.current !== null || freezeIllustration || !hasStarted || hasEndedRef.current || feedback) return;
     revealSignal(getActiveElapsedMs());
   };
 
@@ -490,7 +580,7 @@ export default function TrialRunner({
     eventType: SliderLogEvent["eventType"],
     percentVal: number
   ) => {
-    if (simulated || !hasStarted || hasEndedRef.current) return;
+    if (simulated || pausedAt.current !== null || !hasStarted || hasEndedRef.current) return;
     const prob = Number((percentVal / 100).toFixed(2));
     const tMs = getActiveElapsedMs();
     const signalStep = signalsObservedRef.current.length;
@@ -510,10 +600,41 @@ export default function TrialRunner({
         signalStep,
       });
     }
+    trialEventsRef.current?.record("report_click", { reportB: prob }, trialStartPerfRef.current + excluded.current + tMs);
+  };
+
+  const saveDecision = async () => {
+    const body = locked.current;
+    if (!participantId || !body || submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const res = await postJson("/api/trial/save", body);
+      if (res.status === 409) {
+        setConflict(true);
+        setErrorMsg(copy.conflict);
+        return;
+      }
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      trialEventsRef.current?.record("trial_saved", { card: body.chosenCard });
+      trialEventsRef.current = null;
+      remember(pendingKey(participantId));
+      setFeedback({
+        trueState: data.trueState, chosenCard: data.chosenCard, isCorrect: data.isCorrect,
+        choiceNetPayoff: data.choiceNetPayoff,
+        nextTrial: data.nextTrial,
+      });
+    } catch {
+      trialEventsRef.current?.record("save_failed", { card: body.chosenCard });
+      setErrorMsg(copy.offline);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const submitFinalDecision = async (chosenCard: CardOption) => {
-    if (!hasStarted || hasEndedRef.current || submitting || (focus && focus !== "choice")) return;
+    if (pausedAt.current !== null || !hasStarted || hasEndedRef.current || submitting || (focus && focus !== "choice")) return;
 
     if (localWinner) {
       hasEndedRef.current = true;
@@ -525,7 +646,6 @@ export default function TrialRunner({
         chosenCard,
         isCorrect,
         choiceNetPayoff: amount,
-        signalsCount: count,
       });
       demo?.onResult();
       return;
@@ -535,62 +655,24 @@ export default function TrialRunner({
     const clickedAt = performance.now();
     const stoppingTimeMs = Math.max(1, getActiveElapsedMs(clickedAt));
     const trialEvents = trialEventsRef.current;
-    trialEvents?.record("choice_click", { card: chosenCard }, clickedAt);
+    if (!participantId || !trialEvents) return;
     hasEndedRef.current = true;
     decisionActiveTimeRef.current = stoppingTimeMs;
-    setSubmitting(true);
-    setErrorMsg(null);
-
-    try {
-      const res = await fetch("/api/trial/save", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          participantId,
-          attemptId: trialEvents?.attemptId,
-          trialIndex: trial.trialIndex,
-          isPractice: trial.isPractice,
-          signalsObserved: signalsObservedRef.current,
-          sliderEvents: sliderEventsRef.current,
-          committedRevisions: committedRevisionsRef.current,
-          finalReport: lastCommittedRef.current,
-          stoppingTimeMs,
-          chosenCard,
-          // Keep compatibility with the earlier confirmation-based records.
-          mismatchGuardCount: 0,
-          mismatchConfirmed: false,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to save trial");
-      }
-
-      trialEvents?.record("trial_saved", { card: chosenCard });
-      trialEventsRef.current = null;
-      setFeedback({
-        trueState: data.trueState,
-        chosenCard,
-        isCorrect: data.isCorrect,
-        choiceNetPayoff: data.choiceNetPayoff,
-        signalsCount: signalsObservedRef.current.length,
-      });
-    } catch (err) {
-      trialEvents?.record("save_failed", { card: chosenCard });
-      decisionActiveTimeRef.current = null;
-      hasEndedRef.current = false;
-      setErrorMsg(
-        err instanceof Error ? err.message : "Network error while saving trial."
-      );
-    } finally {
-      setSubmitting(false);
-    }
+    const body: TrialSubmissionPayload = {
+      participantId, attemptId: trialEvents.attemptId,
+      trialIndex: trial.trialIndex, isPractice: trial.isPractice,
+      signalsObserved: signalsObservedRef.current, sliderEvents: sliderEventsRef.current,
+      committedRevisions: committedRevisionsRef.current, finalReport: lastCommittedRef.current,
+      stoppingTimeMs, chosenCard, mismatchGuardCount: 0, mismatchConfirmed: false,
+    };
+    locked.current = body;
+    remember(pendingKey(participantId), { trial, body });
+    trialEvents.record("choice_click", { card: chosenCard }, clickedAt);
+    await saveDecision();
   };
 
   const signalAccuracy = `${Math.round(trial.signalDiagnosticity * 100)}%`;
-  const priorAPct = Math.round((1 - trial.priorB) * 100);
   const priorBPct = Math.round(trial.priorB * 100);
-  const priorACount = Math.round(priorAPct / 10);
   const displayPercent = sliderPercent;
   const deckOptions: readonly (0.2 | 0.5 | 0.8)[] = [0.2, 0.5, 0.8];
   const modeOptions: readonly SupplyMode[] = ["fast", "slow", "self_paced"];
@@ -619,6 +701,23 @@ export default function TrialRunner({
 
   return (
     <div className={`trial-board mx-auto tabular-nums ${hasRail ? "max-w-[1256px]" : "max-w-[1104px]"}`}>
+      {(paused || (!canFit && hasStarted && !feedback) || ((errorMsg || submitting) && hasStarted)) && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-100 px-5 text-center">
+          <section className="max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+            <h3 role="status" className="text-lg font-bold">
+              {locked.current ? copy.frozen : !canFit ? copy.small : copy.paused}
+            </h3>
+            {errorMsg && errorMsg !== copy.frozen && <p role="alert">{errorMsg}</p>}
+            {errorMsg && <button type="button" className="rounded-xl bg-indigo-700 px-5 py-3 font-bold text-white"
+              onClick={() => {
+                if (conflict && participantId) {
+                  remember(pendingKey(participantId));
+                  window.location.reload();
+                } else void saveDecision();
+              }}>{conflict ? copy.reload : copy.retry}</button>}
+          </section>
+        </div>
+      )}
       <div className={railGrid}>
         <div className={`${railMainCol}flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs`}>
           <span
@@ -721,13 +820,15 @@ export default function TrialRunner({
             <p className="mx-auto max-w-xl text-base leading-relaxed text-slate-600">
               {trial.isPractice ? guide.practiceReady : t.readyGateSub}
             </p>
+            {!canFit && <p role="alert" className="font-semibold text-amber-900">{copy.small}</p>}
             <div className="pt-1">
               <button
                 type="button"
+                disabled={!canFit || (buffering && !pending)}
                 onClick={handleStartRound}
                 className="rounded-xl bg-slate-900 px-9 py-4 text-lg font-bold text-white shadow-xs hover:bg-slate-800 cursor-pointer"
               >
-                {t.startRoundBtn}
+                {pending || restore ? copy.resume : buffering ? t.loadingSignals : t.startRoundBtn}
               </button>
             </div>
           </div>
@@ -787,16 +888,16 @@ export default function TrialRunner({
               accuracy={signalAccuracy}
               feedback={!!feedback}
               guided={demo?.guided}
-              inert={!!focus && focus !== "signals"}
+              inert={!!focus && focus !== "signals" && focus !== "signals-switch"}
             >
-            {feedback ? null : buffering ? (
+            {feedback || demo?.exampleDraws ? null : buffering ? (
               <span className="text-base font-semibold text-slate-700">{t.loadingSignals}</span>
             ) : trial.supplyMode === "self_paced" ? (
               <button
                 type="button"
                 onClick={handleDrawSelfPacedSignal}
-                data-guide-pulse={focus === "signals" && signalsObserved.length === 0 || undefined}
-                disabled={submitting}
+                data-guide-pulse={(focus === "signals" || focus === "signals-switch") && signalsObserved.length === 0 || undefined}
+                disabled={submitting || paused || !!locked.current || !!snapshot}
                 className="h-full w-full cursor-pointer rounded-xl border border-indigo-300 bg-indigo-50 text-base font-bold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
               >
                 {t.drawNextSignal}
@@ -851,7 +952,7 @@ export default function TrialRunner({
                 lang={lang}
                 displayPercent={displayPercent}
                 priorBPct={priorBPct}
-                disabled={submitting}
+                disabled={submitting || paused || !!locked.current || !!snapshot}
                 showNumberPrefix={!demo?.guided}
                 inert={!!focus && focus !== "forecast"}
                 onSelectPercent={(value) => {
@@ -862,11 +963,11 @@ export default function TrialRunner({
 
               <ChoiceButtons
                 lang={lang}
-                disabled={submitting}
+                disabled={submitting || paused || !!locked.current || !!snapshot}
                 inert={!!focus && focus !== "choice"}
                 onChoose={submitFinalDecision}
               />
-              {errorMsg && <p role="alert" className="mt-2 text-base text-red-800">{errorMsg}</p>}
+
             </section>
           ) : (
             <div data-tour="feedback" className={`${railMainCol}rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs text-center space-y-4`}>
@@ -879,11 +980,17 @@ export default function TrialRunner({
               >
                 {feedback.isCorrect ? t.feedbackCorrect : t.feedbackIncorrect}
               </div>
-              <h3 className="text-xl font-bold text-slate-900">
-                {t.feedbackHeadline(feedback.trueState, feedback.chosenCard)}
-              </h3>
+              <dl className="mx-auto flex w-fit items-center divide-x divide-slate-200">
+                {([[t.feedbackWinner, feedback.trueState], [t.feedbackChoice, feedback.chosenCard]] as const).map(([label, card]) => (
+                  <div key={label} className="flex flex-col items-center gap-2 px-5 sm:flex-row sm:gap-3 sm:px-7">
+                    <dt className="text-base font-semibold text-slate-700">{label}</dt>
+                    <dd className="h-16 w-12 text-2xl [@media(max-height:670px)]:h-12 [@media(max-height:670px)]:w-9 [@media(max-height:670px)]:text-xl">
+                      <CardFace letter={card} selected />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
               <p className="text-base text-slate-600">
-                {t.feedbackSignals} <strong>{feedback.signalsCount}</strong> |{" "}
                 {t.feedbackNetPayoff}{" "}
                 <strong className="text-slate-900">
                   {formatMoney(feedback.choiceNetPayoff, lang)}
@@ -900,7 +1007,7 @@ export default function TrialRunner({
                 {!demo?.hideNextButton && (
                   <button
                     type="button"
-                    onClick={onTrialFinished}
+                    onClick={() => onTrialFinished(feedback.nextTrial)}
                     className="rounded-xl bg-slate-900 px-6 py-3.5 text-base font-bold text-white hover:bg-slate-800 cursor-pointer"
                   >
                     {demo ? guide.toPay : trial.isPractice && trial.trialIndex === totalInBlock

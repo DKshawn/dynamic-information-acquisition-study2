@@ -1,14 +1,16 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
+import { studyCopy } from "@/lib/study-copy";
+import { cached, pendingKey, postJson, remember, type Pending } from "@/lib/client-session";
 import { generateTrialPlan } from "@/lib/bayesian";
 import { formatMoney, Lang, parseLang, TRANSLATIONS } from "@/lib/i18n";
 import {
   BeliefIncentiveArm,
   ClientTrial,
-  PayoutSummary,
+  PayoutSummary, QuizResponse,
   PlatformSource,
 } from "@/types/experiment";
 import InstructionWalkthrough from "@/components/InstructionWalkthrough";
@@ -21,6 +23,7 @@ type Phase =
   | "practice"
   | "practice_done"
   | "main"
+  | "settling"
   | "complete";
 
 function ExperimentContent() {
@@ -68,6 +71,12 @@ function ExperimentContent() {
     null
   );
   const [completing, setCompleting] = useState(false);
+  const [counts, setCounts] = useState({ practice: 3, main: 24 });
+  const [responses, setResponses] = useState<QuizResponse[]>([]);
+  const langs = useRef<Lang[]>([]);
+  const sessionKey = "dia:v2:" + searchParams.toString();
+  const mounted = useRef(false);
+  const copy = studyCopy[lang];
 
   useEffect(() => {
     if (previewGuide) {
@@ -91,107 +100,129 @@ function ExperimentContent() {
   }, [prolificPid, urlPid]);
 
   const handleLangChange = (nextLang: Lang) => {
+    if (participantId || starting) return;
+    if (nextLang !== lang) {
+      if (!langs.current.length) langs.current.push(lang);
+      langs.current.push(nextLang);
+    }
     setLang(nextLang);
     if (!previewGuide) window.localStorage.setItem("dia_lang", nextLang);
   };
 
   const t = TRANSLATIONS[lang];
 
-  const handleStart = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!externalId.trim()) {
-      setErrorMsg(t.welcome.errMissingId);
-      return;
-    }
-    if (!consentChecked) {
-      setErrorMsg(t.welcome.errMissingConsent);
-      return;
-    }
-
+  async function settle(id: string) {
+    setPhase("settling");
+    setCompleting(true);
     setErrorMsg(null);
-    setStarting(true);
     try {
-      const res = await fetch("/api/session/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          externalId: externalId.trim(),
-          platform: detectedPlatform,
-          language: lang,
-          studyId,
-          sessionId,
-          armOverride,
-          stakeOverride,
-        }),
-      });
+      const res = await postJson("/api/session/complete", { participantId: id });
+      if (!res.ok) throw Error();
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || t.welcome.errStartFallback);
+      if (!data.payoutSummary) throw Error();
+      setPayoutSummary(data.payoutSummary);
+      setPhase("complete");
+    } catch {
+      setErrorMsg(copy.saved);
+    } finally {
+      setCompleting(false);
+    }
+  }
 
-      const allTrials: ClientTrial[] = data.trials;
-      setParticipantId(data.participantId);
+  type Entry = { externalId: string; nonce: string; language: Lang };
+  async function enter(entry: Entry) {
+    setStarting(true);
+    setErrorMsg(null);
+    const ui = studyCopy[entry.language];
+    try {
+      const res = await postJson("/api/session/start", {
+        ...entry, platform: detectedPlatform, studyId, sessionId, armOverride, stakeOverride,
+        width: window.innerWidth, height: window.innerHeight,
+        languages: langs.current.length ? langs.current : [entry.language],
+      });
+      if (res.status === 409) {
+        remember(sessionKey);
+        setErrorMsg(ui.duplicate);
+        return;
+      }
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      const id: string = data.participantId;
+      setLang(data.language);
+      setParticipantId(id);
       setBeliefIncentiveArm(data.beliefIncentiveArm);
       setStorageMode(data.storageMode);
-      setRounds(allTrials.map((trial) => ({ trial, participantId: data.participantId })));
-      setCurrentIdx(0);
-      setPhase("instructions");
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : t.welcome.errStartFallback
-      );
+      setCounts({ practice: data.practiceCount, main: data.mainCount });
+      setResponses(data.responses);
+      if (data.payoutSummary) {
+        setPayoutSummary(data.payoutSummary);
+        setPhase("complete");
+        return;
+      }
+      // When an acknowledgement was lost, replay that exact request before advancing.
+      const pending = cached<Pending>(pendingKey(id));
+      const current: ClientTrial | null = pending?.trial ?? data.trial;
+      if (!current) return await settle(id);
+      setRounds([{ trial: current, participantId: id }]);
+      if (!data.quizPassed) setPhase("instructions");
+      else if (current.isPractice) setPhase("practice");
+      else setPhase(current.trialIndex === 1 && !pending && !cached("dia:main:" + id)
+        ? "practice_done" : "main");
+    } catch {
+      setErrorMsg(ui.offline);
     } finally {
       setStarting(false);
     }
-  };
+  }
 
-  const handleQuizComplete = async (quizAttempts: number) => {
-    if (!previewGuide) {
-      await fetch("/api/session/quiz", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ participantId, quizAttempts }),
-      });
+  useEffect(() => {
+    if (mounted.current || previewGuide) return;
+    mounted.current = true;
+    const entry = cached<Entry>(sessionKey);
+    if (entry && performance.getEntriesByType("navigation").some(e =>
+      (e as PerformanceNavigationTiming).type === "reload")) {
+      setLang(entry.language);
+      setExternalId(entry.externalId);
+      setConsentChecked(true);
+      void enter(entry);
     }
-    setCurrentIdx(0);
-    setPhase("practice");
+  }, []);
+
+  const handleStart = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (starting) return;
+    const id = externalId.trim();
+    if (!id || !consentChecked) {
+      setErrorMsg(id ? t.welcome.errMissingConsent : t.welcome.errMissingId);
+      return;
+    }
+    const existing = cached<Entry>(sessionKey);
+    const entry = existing?.externalId === id ? existing :
+      { externalId: id, language: lang, nonce: crypto.randomUUID() };
+    remember(sessionKey, entry);
+    await enter(entry);
   };
 
-  const handleTrialFinished = async () => {
-    if (phase === "practice") {
-      if (currentIdx + 1 < practiceTrials.length) {
-        setCurrentIdx((i) => i + 1);
-      } else {
+  async function handleAnswer(question: string, answer: number, sequence: number) {
+    if (previewGuide) return;
+    const res = await postJson("/api/session/quiz", { participantId, question, answer, sequence });
+    if (!res.ok) throw Error();
+    return Boolean((await res.json()).passed);
+  }
+
+  const handleTrialFinished = async (next?: ClientTrial | null) => {
+    if (previewGuide) {
+      const total = phase === "practice" ? practiceTrials.length : mainTrials.length;
+      if (currentIdx + 1 < total) setCurrentIdx(i => i + 1);
+      else {
         setCurrentIdx(0);
-        setPhase("practice_done");
+        setPhase(phase === "practice" ? "practice_done" : "complete");
       }
       return;
     }
-
-    if (phase === "main") {
-      if (currentIdx + 1 < mainTrials.length) {
-        setCurrentIdx((i) => i + 1);
-      } else if (previewGuide) {
-        setPhase("complete");
-      } else {
-        setCompleting(true);
-        try {
-          const res = await fetch("/api/session/complete", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ participantId }),
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || "Failed to finalize payout");
-          setPayoutSummary(data.payoutSummary);
-          setPhase("complete");
-        } catch (err) {
-          setErrorMsg(
-            err instanceof Error ? err.message : "Error finalizing payout."
-          );
-        } finally {
-          setCompleting(false);
-        }
-      }
-    }
+    if (!next) return settle(participantId);
+    setRounds([{ participantId, trial: next }]);
+    if (phase === "practice" && !next.isPractice) setPhase("practice_done");
   };
 
   const inRound = phase === "practice" || phase === "main";
@@ -210,7 +241,7 @@ function ExperimentContent() {
             </span>
           )}
           {/* Top-right Language Switcher */}
-          <div
+          {!participantId && <div
             role="group"
             aria-label="Language switcher"
             className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-2xs"
@@ -233,7 +264,7 @@ function ExperimentContent() {
                 {label}
               </button>
             ))}
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -260,6 +291,7 @@ function ExperimentContent() {
             </h2>
             <p>{t.welcome.consentP1}</p>
             <p>{t.welcome.consentP2}</p>
+            <p>{copy.useTab}</p>
           </div>
 
           <form onSubmit={handleStart} className="space-y-4">
@@ -311,19 +343,21 @@ function ExperimentContent() {
           lang={lang}
           beliefIncentiveArm={beliefIncentiveArm}
           stakeArm={practiceTrials[0]?.trial.stakeArm ?? "lower"}
-          onComplete={handleQuizComplete}
+          initial={responses}
+          onAnswer={handleAnswer}
+          onComplete={() => { setCurrentIdx(0); setPhase("practice"); }}
         />
       )}
 
       {inRound && !completing && currentBlock[currentIdx] && (
         <TrialRunner
-          key={`${phase}-${currentIdx}`}
+          key={`${phase}-${currentBlock[currentIdx].trial.trialIndex}`}
           lang={lang}
           {...currentBlock[currentIdx]}
           beliefIncentiveArm={beliefIncentiveArm}
-          totalInBlock={currentBlock.length}
-          practiceOverview={phase === "practice" && currentIdx === 0
-            ? t.instructions.rounds(practiceTrials.length, mainTrials.length)
+          totalInBlock={phase === "practice" ? counts.practice : counts.main}
+          practiceOverview={phase === "practice" && currentBlock[currentIdx].trial.trialIndex === 1
+            ? t.instructions.rounds(counts.practice, counts.main)
             : undefined}
           onTrialFinished={handleTrialFinished}
         />
@@ -341,7 +375,7 @@ function ExperimentContent() {
           </div>
 
           <div className="text-base leading-relaxed text-slate-700">
-            <p>{t.practiceTransition.body1(mainTrials.length)}</p>
+            <p>{t.practiceTransition.body1(counts.main)}</p>
           </div>
 
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-base text-emerald-950">
@@ -355,6 +389,7 @@ function ExperimentContent() {
             type="button"
             onClick={() => {
               setCurrentIdx(0);
+              if (participantId) remember("dia:main:" + participantId, true);
               setPhase("main");
             }}
             className="w-full rounded-xl bg-slate-900 px-6 py-4 text-lg font-bold text-white hover:bg-slate-800 cursor-pointer"
@@ -375,6 +410,13 @@ function ExperimentContent() {
         </div>
       )}
 
+      {phase === "settling" && !completing && (
+        <section className="mx-auto max-w-md rounded-xl bg-white p-6 text-center">
+          <p role="alert">{copy.saved}</p>
+          <button className="mt-4 rounded-xl bg-indigo-700 px-6 py-3 font-bold text-white"
+            onClick={() => settle(participantId)}>{copy.retry}</button>
+        </section>
+      )}
       {completing && (
         <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
           <p className="text-base font-bold text-slate-900">

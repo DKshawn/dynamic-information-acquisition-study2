@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getParticipantById, saveTrialEvents } from "@/lib/storage";
+import { signalAt } from "@/lib/signal-stream";
 import { isUuid, TRIAL_EVENT_BATCH_SIZE } from "@/lib/trial-events";
 import { TRIAL_EVENT_TYPES, type TrialEvent } from "@/types/experiment";
 
@@ -14,7 +15,8 @@ function isNonnegativeSqlInteger(value: unknown): value is number {
 
 function readEvent(value: unknown): TrialEvent | null {
   if (!value || typeof value !== "object") return null;
-  const { eventType, sequence, elapsedTimeMs, activeTimeMs, signalStep, card, pagePersisted } =
+  const { eventType, sequence, elapsedTimeMs, activeTimeMs, signalStep, card, pagePersisted,
+    viewportWidth, viewportHeight, signal, reportB, bufferThrough } =
     value as Partial<TrialEvent>;
   if (
     !eventType || !TRIAL_EVENT_TYPES.includes(eventType) ||
@@ -22,6 +24,15 @@ function readEvent(value: unknown): TrialEvent | null {
     !isNonnegativeSqlInteger(elapsedTimeMs) ||
     !isNonnegativeSqlInteger(activeTimeMs) || activeTimeMs > elapsedTimeMs ||
     !isNonnegativeSqlInteger(signalStep) ||
+    (viewportWidth !== undefined && !isNonnegativeSqlInteger(viewportWidth)) ||
+    (viewportHeight !== undefined && !isNonnegativeSqlInteger(viewportHeight)) ||
+    ((eventType === "buffer_ready") !== (bufferThrough !== undefined)) ||
+    (bufferThrough !== undefined && !isNonnegativeSqlInteger(bufferThrough)) ||
+    ((eventType === "report_click") !== (reportB !== undefined)) ||
+    (reportB !== undefined && (typeof reportB !== "number" || reportB < 0 || reportB > 1 ||
+      Number(reportB.toFixed(2)) !== reportB)) ||
+    ((eventType === "signal_shown") !== (signal !== undefined)) ||
+    (signal !== undefined && (signalStep === 0 || (signal !== "A" && signal !== "B"))) ||
     (card !== undefined && card !== "A" && card !== "B") ||
     (pagePersisted !== undefined && typeof pagePersisted !== "boolean")
   ) {
@@ -31,7 +42,8 @@ function readEvent(value: unknown): TrialEvent | null {
   if (eventType === "trial_start" && (elapsedTimeMs !== 0 || signalStep !== 0)) {
     return null;
   }
-  return { eventType, sequence, elapsedTimeMs, activeTimeMs, signalStep, card, pagePersisted };
+  return { eventType, sequence, elapsedTimeMs, activeTimeMs, signalStep, card, pagePersisted,
+    viewportWidth, viewportHeight, signal, reportB, bufferThrough };
 }
 
 export async function POST(req: NextRequest) {
@@ -60,7 +72,8 @@ export async function POST(req: NextRequest) {
     const events: TrialEvent[] = [];
     for (const value of body.events) {
       const event = readEvent(value);
-      if (!event || (trial.discountFactor == null && event.signalStep > trial.signals.length)) {
+      if (!event || (event.signal && event.signal !== signalAt(participant.prngSeed, trial, event.signalStep)) ||
+          (trial.discountFactor == null && event.signalStep > trial.signals.length)) {
         return NextResponse.json({ error: "Invalid trial event" }, { status: 400 });
       }
       events.push(event);

@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { visibleTrial } from "@/lib/session";
 import { NextRequest, NextResponse } from "next/server";
 import { choicePayoff } from "@/lib/choice";
 import { signalAt } from "@/lib/signal-stream";
@@ -39,7 +41,7 @@ export async function POST(req: NextRequest) {
     }
 
     const attemptId = body.attemptId;
-    if (attemptId != null && !isUuid(attemptId)) {
+    if (!isUuid(attemptId)) {
       return NextResponse.json({ error: "Invalid attemptId" }, { status: 400 });
     }
 
@@ -51,7 +53,7 @@ export async function POST(req: NextRequest) {
     }
 
     const finalReport = Number(body.finalReport);
-    if (!Number.isFinite(finalReport) || finalReport < 0 || finalReport > 1) {
+    if (typeof body.finalReport !== "number" || !Number.isFinite(finalReport) || finalReport < 0 || finalReport > 1) {
       return NextResponse.json(
         { error: "finalReport must be between 0 and 1" },
         { status: 400 }
@@ -59,7 +61,7 @@ export async function POST(req: NextRequest) {
     }
 
     const stoppingTimeMsRaw = Number(body.stoppingTimeMs);
-    if (!Number.isFinite(stoppingTimeMsRaw) || stoppingTimeMsRaw < 0) {
+    if (!Number.isInteger(body.stoppingTimeMs) || stoppingTimeMsRaw < 1 || stoppingTimeMsRaw > 2147483647) {
       return NextResponse.json(
         { error: "Invalid stoppingTimeMs" },
         { status: 400 }
@@ -74,11 +76,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (participant.completedAt) {
-      return NextResponse.json(
-        { error: "Session has already been completed." },
-        { status: 409 }
-      );
+    if (!participant.quizPassedAt) {
+      return NextResponse.json({ error: "Complete the quiz first" }, { status: 409 });
     }
 
     const planned = participant.trialSchedule.find(
@@ -91,16 +90,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const existing = await getTrialForParticipant(
-      participant.id,
-      planned.isPractice,
-      planned.trialIndex
-    );
-    if (existing) {
-      return NextResponse.json(
-        { error: "This trial has already been submitted." },
-        { status: 409 }
-      );
+    const index = participant.trialSchedule.indexOf(planned);
+    const previous = participant.trialSchedule[index - 1];
+    if (previous && !await getTrialForParticipant(participant.id, previous.isPractice, previous.trialIndex)) {
+      return NextResponse.json({ error: "Earlier trial missing" }, { status: 409 });
     }
 
     if (
@@ -121,7 +114,8 @@ export async function POST(req: NextRequest) {
         !ev ||
         ev.step !== i + 1 ||
         ev.signal !== signal ||
-        !Number.isFinite(Number(ev.arrivedAtMs)) ||
+        !Number.isInteger(ev.arrivedAtMs) ||
+        (planned.refreshIntervalMs != null && ev.arrivedAtMs < (i + 1) * planned.refreshIntervalMs) ||
         Number(ev.arrivedAtMs) < (validatedSignals[i - 1]?.arrivedAtMs ?? 0) ||
         Number(ev.arrivedAtMs) > stoppingTimeMsRaw
       ) {
@@ -154,55 +148,28 @@ export async function POST(req: NextRequest) {
       const tMs = Number(ev?.tMs);
       const step = Number(ev?.signalStep);
       const et = ev?.eventType;
-      if (
-        (et !== "drag_start" && et !== "move" && et !== "commit") ||
-        !Number.isFinite(val) ||
-        val < 0 ||
-        val > 1 ||
-        !Number.isFinite(tMs) ||
-        tMs < 0 ||
-        !Number.isInteger(step) ||
-        step < 0 ||
-        step > nObserved
-      ) {
-        return NextResponse.json(
-          { error: "Invalid sliderEvents entry" },
-          { status: 400 }
-        );
+      const prev = validatedSliderEvents.at(-1);
+      if (et !== "commit" || typeof ev.value !== "number" ||
+        !Number.isFinite(val) || val < 0 || val > 1 || Number(val.toFixed(2)) !== val ||
+        !Number.isInteger(ev.tMs) || tMs < (prev?.tMs ?? 0) || tMs > stoppingTimeMsRaw ||
+        !Number.isInteger(ev.signalStep) || step < (prev?.signalStep ?? 0) || step > nObserved ||
+        tMs < (validatedSignals[step - 1]?.arrivedAtMs ?? 0) ||
+        tMs > (validatedSignals[step]?.arrivedAtMs ?? stoppingTimeMsRaw)) {
+        return NextResponse.json({ error: "Invalid report timing or step" }, { status: 400 });
       }
-      validatedSliderEvents.push({
-        tMs: Math.round(tMs),
-        eventType: et,
-        value: Number(val.toFixed(4)),
-        signalStep: step,
-      });
+      validatedSliderEvents.push({ tMs, eventType: et, value: val, signalStep: step });
     }
 
+    // Including ties in the same millisecond, click order and step are authoritative.
     const validatedRevisions: CommittedRevision[] = [];
-    for (const rev of body.committedRevisions) {
-      const val = Number(rev?.value);
-      const tMs = Number(rev?.tMs);
-      const step = Number(rev?.signalStep);
-      if (
-        !Number.isFinite(val) ||
-        val < 0 ||
-        val > 1 ||
-        !Number.isFinite(tMs) ||
-        tMs < 0 ||
-        !Number.isInteger(step) ||
-        step < 0 ||
-        step > nObserved
-      ) {
-        return NextResponse.json(
-          { error: "Invalid committedRevisions entry" },
-          { status: 400 }
-        );
-      }
-      validatedRevisions.push({
-        tMs: Math.round(tMs),
-        value: Number(val.toFixed(4)),
-        signalStep: step,
-      });
+    let effective: number = planned.priorB;
+    for (const { tMs, signalStep, value } of validatedSliderEvents) {
+      if (value === effective) continue;
+      validatedRevisions.push({ tMs, signalStep, value });
+      effective = value;
+    }
+    if (effective !== finalReport || !isDeepStrictEqual(body.committedRevisions, validatedRevisions)) {
+      return NextResponse.json({ error: "Reports do not match clicks" }, { status: 400 });
     }
 
     const isCorrect = body.chosenCard === planned.trueState;
@@ -252,19 +219,28 @@ export async function POST(req: NextRequest) {
       createdAt: new Date().toISOString(),
     };
 
-    await saveTrialRecord(record);
-
-    return NextResponse.json({
-      ok: true,
-      trueState: planned.trueState,
-      isCorrect,
-      choiceNetPayoff,
-      bayesianFinalB: record.bayesianFinalB,
+    const reply = (r: SavedTrialRecord, replayed = false) => NextResponse.json({
+      ok: true, replayed, chosenCard: r.chosenCard, trueState: r.trueState,
+      signalsObserved: r.signalsObserved, isCorrect: r.isCorrect, choiceNetPayoff: r.choiceNetPayoff,
+      bayesianFinalB: r.bayesianFinalB,
+      nextTrial: visibleTrial(participant.trialSchedule[index + 1]),
     });
-  } catch (err) {
-    if (err instanceof DuplicateTrialError) {
-      return NextResponse.json({ error: err.message }, { status: 409 });
+    try {
+      if (!participant.completedAt) {
+        await saveTrialRecord(record);
+        return reply(record);
+      }
+    } catch (err) {
+      if (!(err instanceof DuplicateTrialError)) throw err;
     }
+    const first = await getTrialForParticipant(participant.id, planned.isPractice, planned.trialIndex);
+    if (!first) return NextResponse.json({ error: "Trial unavailable" }, { status: 409 });
+    if (first.attemptId === record.attemptId && first.chosenCard === record.chosenCard &&
+      first.stoppingTimeMs === record.stoppingTimeMs &&
+      isDeepStrictEqual(first.signalsObserved, record.signalsObserved) &&
+      isDeepStrictEqual(first.sliderEvents, record.sliderEvents)) return reply(first, true);
+    return NextResponse.json({ error: "First choice retained. Resume your session." }, { status: 409 });
+  } catch (err) {
     console.error("Error in /api/trial/save:", err);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Internal server error" },

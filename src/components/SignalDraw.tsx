@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { studyCopy } from "@/lib/study-copy";
 import { Eye, EyeOff } from "lucide-react";
 import SignalPanel from "./SignalPanel";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
@@ -275,6 +276,8 @@ function randomIndex() {
 export default function SignalDraw({
   lang,
   winner,
+  exampleSide,
+  onExampleChange,
   stage: animStage,
   stageRun,
   ready,
@@ -285,6 +288,8 @@ export default function SignalDraw({
   onSealStarted,
   onStageDone,
 }: {
+  exampleSide: CardOption;
+  onExampleChange: (side: CardOption) => void;
   stage: AnimationStage;
   stageRun: number;
   ready: boolean;
@@ -295,7 +300,7 @@ export default function SignalDraw({
   previewStage?: "peek" | "sealed";
   onSelectBag?: (card: CardOption) => void;
   onSealStarted?: (sealed: boolean) => void;
-  onStageDone?: (finishedStage: 2 | 3 | 4) => void;
+  onStageDone?: (finishedStage: 2 | 3 | 4, draws?: CardOption[]) => void;
 }) {
   const t = TRANSLATIONS[lang].instructions.source;
   const id = useId().replace(/:/g, "");
@@ -305,7 +310,6 @@ export default function SignalDraw({
   const [cover, setCover] = useState<number>(
     previewStage === "peek" ? 0 : 1
   );
-  const [exampleSide, setExampleSide] = useState<CardOption>("A");
   const [bagMeaningVisible, setBagMeaningVisible] = useState<boolean>(
     Boolean(previewStage)
   );
@@ -484,7 +488,7 @@ export default function SignalDraw({
 
     if (indices.length >= automaticDraws && !moving) {
       setDrawFinished(true);
-      callbacksRef.current.onStageDone?.(4);
+      callbacksRef.current.onStageDone?.(4, signals.map(s => s.signal));
       return;
     }
 
@@ -584,7 +588,7 @@ export default function SignalDraw({
       className="trial-board relative my-0.5 text-left [--panel-y:8px]! [--trial-gap:8px]! max-[550px]:[&_.trial-panel]:px-2! max-[380px]:[&_.signal-grid_li]:gap-0.5!"
     >
       {/* Main Stage: Always keep marker mounted (invisible before landing) so Step 1 flight measures target coordinates */}
-      <div className="relative mx-auto grid w-full items-center gap-3 sm:grid-cols-[204px_1fr]">
+      <div className="relative mx-auto grid w-full items-center gap-3 md:grid-cols-[160px_minmax(0,1fr)] xl:grid-cols-[204px_minmax(0,1fr)]">
         {/* Left Side: Put-Aside Secret Card (stays ? until revealed at end of Stage 4) */}
         <div className="flex justify-center">{marker}</div>
 
@@ -610,7 +614,7 @@ export default function SignalDraw({
           ) : null
         ) : (
           <div
-              className="relative grid items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2 sm:px-5 sm:py-2.5 md:grid-cols-[310px_1fr]"
+              className="relative grid items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2 sm:px-5 sm:py-2.5 min-[1000px]:grid-cols-[310px_minmax(0,1fr)]"
               data-bag-scene=""
             >
               {/* Single Active Bag + Ball Emergence SVG (draw/return label sits cleanly beside bag) */}
@@ -687,7 +691,7 @@ export default function SignalDraw({
                             key={c}
                             type="button"
                             aria-pressed={exampleSide === c}
-                            onClick={() => setExampleSide(c)}
+                            onClick={() => onExampleChange(c)}
                             className={`rounded-lg border px-3 py-1 text-xs font-bold transition-colors cursor-pointer sm:text-sm ${
                               exampleSide === c
                                 ? c === "A"
@@ -718,7 +722,9 @@ export default function SignalDraw({
                           : "border-red-300 bg-red-50/90 text-red-950"
                       }`}
                     >
+                      <p className="mb-1 text-xs font-medium">{studyCopy[lang].demoLabel}</p>
                       <div className="text-sm font-bold sm:text-base">{t.caseTitle(winner)}</div>
+                      <div className="text-base font-bold">{matching} ÷ {total} = {percent}%</div>
                       <div className="mt-1 text-sm font-bold leading-5 sm:text-base">
                         {t.bagMixShort(percent, winner, other, matching, total - matching)}
                       </div>

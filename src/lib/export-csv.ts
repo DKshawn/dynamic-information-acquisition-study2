@@ -3,7 +3,7 @@ import type {
 } from "@/types/experiment";
 import { posteriorFromBalance, isBsrWin } from "@/lib/bayesian";
 import { discountedPrize } from "@/lib/choice";
-import { exportParticipants, exportTrialEvents, exportTrials, participantSummaries } from "@/lib/storage";
+import { exportParticipants, exportTrialEvents, exportTrials } from "@/lib/storage";
 
 function csvCell(value: unknown): string {
   if (value == null) return "";
@@ -61,12 +61,33 @@ function bsrFields(payout?: PayoutSummary | null) {
   };
 }
 
+const quizItems = ["q1", "tilt", "q2", "q3", "q4", "q5_inc", "q5_noinc"] as const;
+const quizColumns = quizItems.flatMap(q => [`${q}_first_answer`, `${q}_first_correct`, `${q}_responses`] as const);
+function quizFields(person: ParticipantRecord) {
+  const fields: Record<string, number | boolean | undefined> = {};
+  for (const q of quizItems) {
+    const items = person.quizResponses?.filter(r => r.question === q);
+    if (!items?.length) continue;
+    // Store the visible option number in CSV. Raw JSON uses zero-based option indices.
+    fields[q + "_first_answer"] = items[0].answer + 1;
+    fields[q + "_first_correct"] = items[0].correct;
+    fields[q + "_responses"] = items.length;
+  }
+  return fields as Record<`${typeof quizItems[number]}_${"first_answer" | "first_correct" | "responses"}`, number | boolean | undefined>;
+}
+
 async function* participantRows() {
   for await (const p of exportParticipants()) {
     const s = p.payoutSummary;
     yield {
       ...p,
+      ...quizFields(p),
       language: p.language ?? "en",
+      viewportWidth: p.clientContext?.width,
+      viewportHeight: p.clientContext?.height,
+      languageHistory: p.clientContext?.languages,
+      displayCurrency: p.language === "ja" ? "JPY" : "USD",
+      quizErrors: p.quizResponses?.filter(r => !r.correct).length,
       basePay: p.basePay ?? s?.basePay,
       choiceBonus: p.choiceBonus ?? s?.choiceBonus,
       beliefBonus: p.beliefBonus ?? s?.beliefBonus,
@@ -97,11 +118,24 @@ function prizeAt(t: SavedTrialRecord, step: number) {
   return t.discountFactor == null ? null : discountedPrize(t.stakeAmount, t.discountFactor, step);
 }
 
+function occurrenceKeys(p: Pick<ParticipantRecord, "trialSchedule">) {
+  const counts = new Map<string, number>();
+  const orders = new Map<number, number>();
+  for (const t of p.trialSchedule ?? []) {
+    if (t.isPractice) continue;
+    const n = (counts.get(t.conditionId) ?? 0) + 1;
+    counts.set(t.conditionId, n);
+    orders.set(t.trialIndex, n);
+  }
+  return orders;
+}
+
 async function* scheduleRows() {
   for await (const p of exportParticipants()) {
+    const orders = occurrenceKeys(p);
     for (const t of p.trialSchedule) {
       yield {
-        ...t, participantId: p.id, beliefIncentiveArm: p.beliefIncentiveArm,
+        ...t, occurrence: t.isPractice ? null : orders.get(t.trialIndex), participantId: p.id, beliefIncentiveArm: p.beliefIncentiveArm,
         payoffRule: t.discountFactor == null ? "linear" : "multiplicative",
         signalsGenerated: t.signals,
       };
@@ -110,9 +144,9 @@ async function* scheduleRows() {
 }
 
 async function* trialRows() {
-  const people = new Map<string, Pick<ParticipantRecord, "beliefIncentiveArm" | "payoutSummary">>();
-  for await (const p of participantSummaries()) {
-    people.set(p.id, { beliefIncentiveArm: p.beliefIncentiveArm, payoutSummary: p.payoutSummary });
+  const people = new Map<string, Pick<ParticipantRecord, "beliefIncentiveArm" | "payoutSummary"> & { orders: Map<number, number> }>();
+  for await (const p of exportParticipants()) {
+    people.set(p.id, { orders: occurrenceKeys(p), beliefIncentiveArm: p.beliefIncentiveArm, payoutSummary: p.payoutSummary });
   }
   for await (const t of exportTrials()) {
     const person = people.get(t.participantId);
@@ -127,6 +161,9 @@ async function* trialRows() {
     const prizeAtStop = prizeAt(t, t.signalsObservedCount);
     yield {
       ...t,
+      occurrence: t.isPractice ? null : person?.orders.get(t.trialIndex),
+      clicked: t.sliderEvents.length > 0,
+      revised: t.committedRevisions.length > 0,
       committedRevisionsCount: t.committedRevisions.length,
       sliderEventsCount: t.sliderEvents.length,
       beliefIncentiveArm: person?.beliefIncentiveArm,
@@ -213,6 +250,8 @@ export function downloadCsv(table: string, limit?: number) {
         "choiceTrialIndex", "choiceTrialChosenCard", "choiceTrialTrueState", "choiceTrialCorrect",
         "choiceTrialSignalsCount", "choiceTrialStake", "choiceTrialSignalCostTotal",
         "choiceTrialDiscountFactor", "choiceTrialPrizeAtStop", ...bsrKeys,
+        "studyVersion", "viewportWidth", "viewportHeight", "languageHistory", "displayCurrency",
+        "quizPassedAt", "quizErrors", "quizResponses", ...quizColumns,
         "prngSeed", "trialSchedule", "payoutSummary",
       ]);
     case "trials":
@@ -225,16 +264,17 @@ export function downloadCsv(table: string, limit?: number) {
         "prizeBeforeDiscount", "prizeAtStop", "prizeReductionTotal",
         "signalsACount", "signalsBCount", "netSignalsB", "signalCostTotal", "relativeSignalCost",
         "firstRevisionMs", "lastRevisionMs", "choiceReportMismatch",
-        "isChoiceBonusTrial", "isBeliefBonusTrial", "choiceBonus", "beliefBonus", ...bsrKeys,
+        "occurrence", "clicked", "revised", "isChoiceBonusTrial", "isBeliefBonusTrial", "choiceBonus", "beliefBonus", ...bsrKeys,
       ]);
     case "trial_events":
       return csv(table, exportTrialEvents(limit), [
         ...trialKeys, "sequence", "eventType", "elapsedTimeMs", "activeTimeMs",
         "signalStep", "card", "pagePersisted", "receivedAt", "id",
+        "viewportWidth", "viewportHeight", "signal", "reportB", "bufferThrough",
       ]);
     case "trial_schedule":
       return csv(table, scheduleRows(), [
-        "participantId", "trialIndex", "isPractice", "beliefIncentiveArm", ...conditionKeys, "signalsGenerated",
+        "participantId", "trialIndex", "isPractice", "beliefIncentiveArm", ...conditionKeys, "signalsGenerated", "occurrence",
       ]);
     case "signals":
       return csv(table, signalRows(), [...trialKeys, "trialId", "stakeArm", "step", "signal", "arrivedAtMs", "bayesianB", "remainingPrize"]);

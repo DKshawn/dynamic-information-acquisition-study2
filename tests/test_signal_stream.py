@@ -1,5 +1,6 @@
 """After npm run build, test the actual server in a disposable local data directory."""
 import csv
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
 import io
@@ -62,37 +63,109 @@ class SignalStream(unittest.TestCase):
         with urlopen(req, timeout=10) as res:
             return list(csv.DictReader(io.StringIO(res.read().decode())))
 
+    def start(self, name, language="en"):
+        self.entry = dict(externalId=name, language=language, nonce=str(uuid4()),
+                          width=1280, height=600, languages=["en", language])
+        session = self.post("session/start", **self.entry)
+        self.pid = session["participantId"]
+        self.assertNotIn("trials", session)
+        self.assertEqual(session["trial"]["signals"], [])
+        self.assertNotIn("trueState", session["trial"])
+        self.assertEqual(self.post("session/start", **self.entry)["participantId"], self.pid)
+        return session
+
+    def pass_quiz(self, session):
+        inc = session["beliefIncentiveArm"] == "incentivized"
+        for seq, (q, a) in enumerate([("q1", 2), ("q1", 1), ("tilt", 0), ("q2", 2),
+                                    ("q3", 0), ("q4", 1), ("q5_inc", 1) if inc else ("q5_noinc", 0)], 1):
+            body = dict(participantId=self.pid, sequence=seq, question=q, answer=a)
+            res = self.post("session/quiz", **body)
+            self.assertEqual(res["correct"], seq != 1)
+            self.assertEqual(res["passed"], seq == 7)
+            self.assertEqual(self.post("session/quiz", **body), res)
+
+    def key(self, t):
+        return dict(participantId=self.pid, isPractice=t["isPractice"], trialIndex=t["trialIndex"])
+
+    def empty(self, t):
+        return dict(self.key(t), attemptId=str(uuid4()), signalsObserved=[],
+                    finalReport=t["priorB"], committedRevisions=[], sliderEvents=[],
+                    stoppingTimeMs=100, chosenCard="A")
+
+    def reject(self, expected, path, **payload):
+        with self.assertRaises(HTTPError) as err:
+            self.post(path, **payload)
+        self.assertEqual(err.exception.code, expected)
+        err.exception.close()
+
+    def test_quiz_order_and_input_validation(self):
+        s = self.start("validate", "zh")
+        t = s["trial"]
+        trial = self.empty(t)
+        self.reject(409, "session/start", externalId="VALIDATE")
+        self.reject(409, "trial/save", **trial)
+        self.reject(409, "session/quiz", participantId=self.pid, sequence=1, question="q3", answer=0)
+        self.pass_quiz(s)
+        self.reject(409, "trial/save", **dict(trial, isPractice=False))
+        self.reject(409, "trial/signals", **dict(self.key(t), isPractice=False), offset=0)
+        self.reject(400, "trial/save", **dict(trial, finalReport=.72))
+        edits = [dict(value=.72,tMs=60,signalStep=0),dict(value=.66,tMs=40,signalStep=0)]
+        for bad in [edits,[dict(edits[0], tMs=110)], [dict(edits[0], signalStep=1)]]:
+            self.reject(400,"trial/save",**dict(trial, finalReport=bad[-1]["value"], committedRevisions=bad,
+                        sliderEvents=[dict(e, eventType="commit") for e in bad]))
+        s1 = self.post("trial/signals", **self.key(t), offset=0)["signals"][0]
+        self.reject(400,"trial/save",**dict(trial, signalsObserved=[dict(step=1,arrivedAtMs=1,signal=s1)]))
+        events = [dict(sequence=1,eventType="trial_start",elapsedTimeMs=0,activeTimeMs=0,signalStep=0),
+                  dict(sequence=2,eventType="signal_shown",elapsedTimeMs=1000,activeTimeMs=1000,
+                       signal=s1,signalStep=1,viewportWidth=1280,viewportHeight=600),
+                  dict(sequence=3,eventType="report_click",elapsedTimeMs=1300,activeTimeMs=1200,
+                       signalStep=1,reportB=.64)]
+        self.post("trial/events", **self.key(t), attemptId=str(uuid4()), events=events)
+        self.assertEqual(self.export("trials"), [])
+        exported = {r["event_type"]: r for r in self.export("trial_events")}
+        self.assertEqual(exported["report_click"]["report_b"], "0.64")
+        self.assertEqual(exported["signal_shown"]["signal"], s1)
+        self.assertEqual(exported["signal_shown"]["viewport_width"], "1280")
+        person = self.export("participants")[0]
+        self.assertTrue(person["quiz_passed_at"])
+        self.assertEqual(len(json.loads(person["quiz_responses"])), 7)
+        self.assertEqual(person["quiz_errors"],"1")
+        for _ in range(4):
+            payload = self.empty(t)
+            t = self.post("trial/save", **payload)["nextTrial"]
+        self.reject(400, "session/complete", participantId=self.pid)
+
     def test_sampling_continues_after_rounding_to_zero(self):
-        session = self.post("session/start", externalId="long-sample")
+        session = self.start("long-sample")
+        self.pass_quiz(session)
         key = dict(participantId=session["participantId"], isPractice=True, trialIndex=3)
-        trial = session["trials"][2]
+        trial = session["trial"]
+        for _ in range(2):
+            trial = self.post("trial/save", **self.empty(trial))["nextTrial"]
         signals = list(trial["signals"])
         while len(signals) < 360:
             signals.extend(self.post("trial/signals", **key, offset=len(signals))["signals"])
         winner = next(r["true_state"] for r in self.export("trial_schedule")
                       if r["is_practice"] == "true" and r["trial_index"] == "3")
         observed = [dict(step=i, arrivedAtMs=i*50, signal=s) for i, s in enumerate(signals[:360], 1)]
-        result = self.post("trial/save", **key, chosenCard=winner, signalsObserved=observed,
+        result = self.post("trial/save", **key, attemptId=str(uuid4()), chosenCard=winner, signalsObserved=observed,
                            stoppingTimeMs=18500, sliderEvents=[], committedRevisions=[], finalReport=trial["priorB"])
         self.assertTrue(result["isCorrect"])
         self.assertEqual(result["choiceNetPayoff"], 0)
         self.assertEqual(len(self.export("signals")), 360)
 
     def test_unbounded_round_and_settlement(self):
-        session = self.post("session/start", externalId="synthetic", language="ja")
+        session = self.start("synthetic", "ja")
+        self.pass_quiz(session)
         person = session["participantId"]
         menu = {"lower": [3, 6], "higher": [6, 12]}[session["stakeArm"]]
         self.assertNotIn("prngSeed", session)
-        self.assertEqual(len(session["trials"]), 27)
-        main = [t for t in session["trials"] if not t["isPractice"]]
-        self.assertEqual(sorted(t["stakeAmount"] for t in main), [menu[0]]*12 + [menu[1]]*12)
-        for t in session["trials"]:
-            self.assertNotIn("trueState", t)
-            self.assertEqual(t["stakeArm"], session["stakeArm"])
-            self.assertEqual(t["stakeAmount"], menu[int(t["stakeLevel"] == "high")])
-            self.assertEqual(t["discountFactor"], .978)
-            self.assertIsNone(t["costPerSignal"])
-        sample = next(t for t in main if t["supplyMode"] == "self_paced")
+        sample = session["trial"]
+        seen = []
+        while sample["isPractice"] or sample["supplyMode"] != "self_paced":
+            seen.append(sample)
+            sample = self.post("trial/save", **self.empty(sample))["nextTrial"]
+        seen.append(sample)
         key = dict(participantId=person, isPractice=False, trialIndex=sample["trialIndex"])
         seed = self.export("participants")[0]["prng_seed"].encode()
         planned = self.export("trial_schedule")
@@ -129,13 +202,27 @@ class SignalStream(unittest.TestCase):
         observed[-1]["signal"] = signals[96]
         result = self.post("trial/save", **payload)
         self.assertEqual(result["choiceNetPayoff"], round(sample["stakeAmount"] * .978**97, 2))
-        for trial in main:
-            if trial is sample:
-                continue
-            self.post("trial/save", participantId=person, trialIndex=trial["trialIndex"], isPractice=False,
-                      signalsObserved=[], finalReport=trial["priorB"], committedRevisions=[], sliderEvents=[],
-                      stoppingTimeMs=100, chosenCard="A")
+        self.assertTrue(self.post("trial/save", **payload)["replayed"])
+        self.reject(409, "trial/save", **dict(payload, chosenCard="B" if winner=="A" else "A"))
+        trial = result["nextTrial"]
+        while trial:
+            seen.append(trial)
+            trial = self.post("trial/save", **self.empty(trial))["nextTrial"]
+        self.assertEqual(len(seen), 27)
+        main = [t for t in seen if not t["isPractice"]]
+        self.assertEqual(sorted(t["stakeAmount"] for t in main), [menu[0]]*12 + [menu[1]]*12)
+        for t in seen:
+            self.assertNotIn("trueState", t)
+            self.assertEqual(t["signals"], [])
+            self.assertEqual(t["stakeArm"], session["stakeArm"])
+            self.assertEqual(t["stakeAmount"], menu[int(t["stakeLevel"] == "high")])
+            self.assertEqual(t["discountFactor"], .978)
+            self.assertIsNone(t["costPerSignal"])
+        with ThreadPoolExecutor(5) as pool:
+            draws = list(pool.map(lambda _: self.post("session/complete", participantId=person)["payoutSummary"], range(5)))
         payout = self.post("session/complete", participantId=person)["payoutSummary"]
+        self.assertEqual(draws, [payout]*5)
+        self.assertEqual(self.post("session/start", **self.entry)["payoutSummary"], payout)
         self.assertEqual(payout["choiceTrialDiscountFactor"], .978)
         self.assertIsNone(payout["choiceTrialSignalCostTotal"])
         self.assertEqual(payout["choiceBonus"], payout["choiceTrialPrizeAtStop"] if payout["choiceTrialCorrect"] else 0)
@@ -146,7 +233,8 @@ class SignalStream(unittest.TestCase):
         else:
             self.assertEqual(payout["beliefBonus"], 1)
         trials = self.export("trials")
-        self.assertEqual(len(trials), 24)
+        self.assertEqual(len(trials), 27)
+        self.assertEqual(sum(t["occurrence"] == "2" for t in trials),12)
         saved = next(t for t in trials if t["attempt_id"] == attempt)
         self.assertEqual(saved["payoff_rule"], "multiplicative")
         self.assertEqual(saved["cost_per_signal"], "")

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { signalBatch } from "@/lib/signal-stream";
-import { getParticipantById } from "@/lib/storage";
+import { EXPERIMENT_CONFIG } from "@/config/experiment";
+import { getParticipantById, getTrialForParticipant } from "@/lib/storage";
 import { isUuid } from "@/lib/trial-events";
 
 export async function POST(req: NextRequest) {
@@ -16,6 +17,12 @@ export async function POST(req: NextRequest) {
   );
   if (!person || person.completedAt || !trial || trial.discountFactor == null) {
     return NextResponse.json({ error: "No active signal stream" }, { status: 404 });
+  }
+  const previous = person.trialSchedule[person.trialSchedule.indexOf(trial) - 1];
+  if (!person.quizPassedAt || body.offset % EXPERIMENT_CONFIG.signalBatchSize ||
+    (previous && !await getTrialForParticipant(person.id, previous.isPractice, previous.trialIndex)) ||
+    await getTrialForParticipant(person.id, trial.isPractice, trial.trialIndex)) {
+    return NextResponse.json({ error: "Inactive round" }, { status: 409 });
   }
   return NextResponse.json({
     offset: body.offset,

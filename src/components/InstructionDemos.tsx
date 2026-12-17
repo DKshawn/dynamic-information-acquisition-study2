@@ -1,11 +1,13 @@
 "use client";
 
+import { studyCopy } from "@/lib/study-copy";
 import { useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, MoveDown, MoveRight, MoveUp, RotateCcw } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, MoveRight, MoveUp, RotateCcw } from "lucide-react";
 import { EXPERIMENT_CONFIG as config } from "@/config/experiment";
 import { formatMoney, Lang, TRANSLATIONS } from "@/lib/i18n";
 import type { BeliefIncentiveArm, CardOption, ClientTrial, StakeArm, SupplyMode } from "@/types/experiment";
-import SignalSource, { ThreeDecksVisual } from "./SignalSource";
+import { flushSync } from "react-dom";
+import SignalSource, { ThreeDecksVisual, type DrawExample } from "./SignalSource";
 import TrialRunner, { type TourTarget } from "./TrialRunner";
 
 const smallButton = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-45";
@@ -88,7 +90,7 @@ function SignalStep({
   canNext: boolean;
   onSourceComplete: () => void;
   onBack: () => void;
-  onNext: () => void;
+  onNext: (example: DrawExample) => void;
 }) {
   const t = TRANSLATIONS[lang].instructions;
   const heading = useTourHeading("source");
@@ -114,6 +116,15 @@ function SignalStep({
   );
 }
 
+function exampleHint(lang: Lang, countA: number) {
+  const b = 10 - countA;
+  return {
+    zh: ["还是刚才那一局", `上方的 ${countA} 张 A 和 ${b} 张 B 表示抽牌前的概率。刚才抽出的球，按原来的顺序排在信号栏里。请结合两者判断隐藏卡是 A 还是 B。`],
+    en: ["The same example on screen", `The ${countA} A cards and ${b} B cards show the starting odds. The balls are now signals, in the order drawn. Use both to judge which card is hidden.`],
+    ja: ["さっきの例を画面で見ると", `上の A ${countA}枚と B ${b}枚が最初の確率を表します。引いた玉は順番にシグナル欄に並びます。両方を手がかりに当たりを予想します。`],
+  }[lang];
+}
+
 // No participant seed or scheduled trial is used for a demonstration.
 function exampleRound(mode: SupplyMode, stakeArm: StakeArm, priorB: 0.2 | 0.5 | 0.8 = 0.5) {
   const winner: CardOption = Math.random() < priorB ? "B" : "A";
@@ -134,21 +145,21 @@ function exampleRound(mode: SupplyMode, stakeArm: StakeArm, priorB: 0.2 | 0.5 | 
 }
 
 // Position from the actual trial elements, including changes in wrapping on language switch.
-function Spotlight({ target, feeHint, choiceHint, children }: {
-  target: TourTarget; feeHint?: string; choiceHint?: string; children: React.ReactNode;
+function Spotlight({ target, feeHint, linkExample, children }: {
+  target: TourTarget; feeHint?: string; linkExample?: boolean; children: React.ReactNode;
 }) {
   const note = useRef<HTMLDivElement>(null);
-  const choiceNote = useRef<HTMLDivElement>(null);
   const hole = useRef<HTMLDivElement>(null);
   const tip = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const box = tip.current!;
     const ring = hole.current!;
     const frame = box.parentElement!;
-    const area = frame.querySelector<HTMLElement>(`[data-tour="${target}"]`);
+    const area = frame.querySelector<HTMLElement>(`[data-tour="${linkExample ? "signals" : target}"]`);
+    const deck = linkExample ? frame.querySelector<HTMLElement>('[data-tour="prior"]') : null;
     if (!area) return;
-    const payoff = target === "signals" ? frame.querySelector<HTMLElement>('[data-tour="payoff"]') : null;
-    const choiceEl = target === "payoff" ? frame.querySelector<HTMLElement>('[data-tour="choice"]') : null;
+    const payoff = (target === "signals" || target === "signals-switch") ? frame.querySelector<HTMLElement>('[data-tour="payoff"]') : null;
+    const signals = target === "signals-switch" ? frame.querySelector<HTMLElement>('[data-tour="signals"]') : null;
 
     const position = () => {
       const outer = frame.getBoundingClientRect();
@@ -159,13 +170,14 @@ function Spotlight({ target, feeHint, choiceHint, children }: {
       const center = left + rect.width / 2;
       const padding = payoff ? 0 : 3;
       const padX = target === "forecast" ? 10 : padding;
-      const gap = 37;
+      const gap = window.innerHeight <= 660 ? 30 : 37;
       const edge = 10;
       const x = Math.max(edge, Math.min(center - width / 2, outer.width - width - edge));
       const below = outer.height - top - rect.height;
       // Keep the signal tip below the grid so it never covers the changing payoffs.
-      const above = !payoff && below < height + gap + edge && top > below;
-      const y = above ? top - gap - height : top + rect.height + gap;
+      const above = !deck && !payoff && below < height + gap + edge && top > below;
+      const y = above ? top - gap - height :
+        Math.max(top + rect.height, signals ? signals.getBoundingClientRect().bottom - outer.top : 0) + gap;
       Object.assign(ring.style, {
         width: `${rect.width + padX * 2}px`, height: `${rect.height + padding * 2}px`,
         left: `${left - padX}px`, top: `${top - padding}px`,
@@ -175,7 +187,7 @@ function Spotlight({ target, feeHint, choiceHint, children }: {
       box.style.top = `${y}px`;
       box.style.setProperty("--arrow-x", `${center - x}px`);
       box.style.visibility = "visible";
-      let start = outer.top + Math.min(top, y);
+      let start = deck?.getBoundingClientRect().top ?? outer.top + Math.min(top, y);
       let end = outer.top + Math.max(top + rect.height, y + height);
       if (payoff && note.current) {
         const pay = payoff.getBoundingClientRect();
@@ -189,14 +201,6 @@ function Spotlight({ target, feeHint, choiceHint, children }: {
         hint.style.visibility = "visible";
         start = Math.min(start, pay.top, hint.getBoundingClientRect().top);
       }
-      if (choiceEl && choiceNote.current) {
-        const ch = choiceEl.getBoundingClientRect();
-        const chHint = choiceNote.current;
-        chHint.style.left = `${ch.left - outer.left + ch.width / 2}px`;
-        chHint.style.top = `${ch.top - outer.top - 32}px`;
-        chHint.style.visibility = "visible";
-        end = Math.max(end, ch.bottom);
-      }
       return { start, end };
     };
 
@@ -209,14 +213,14 @@ function Spotlight({ target, feeHint, choiceHint, children }: {
     observer.observe(frame);
     observer.observe(area);
     if (payoff) observer.observe(payoff);
-    if (choiceEl) observer.observe(choiceEl);
+    if (signals) observer.observe(signals);
     observer.observe(box);
     window.addEventListener("resize", position);
     return () => {
       window.removeEventListener("resize", position);
       observer.disconnect();
     };
-  }, [target]);
+  }, [target, linkExample]);
 
   return (
     <>
@@ -229,13 +233,7 @@ function Spotlight({ target, feeHint, choiceHint, children }: {
           <MoveRight size={30} strokeWidth={2.7} aria-hidden="true" />
         </div>
       )}
-      {choiceHint && (
-        <div ref={choiceNote} className="guide-choice-hint" role="note" id="tour-choice-hint">
-          {choiceHint}
-          <MoveDown size={30} strokeWidth={2.7} aria-hidden="true" />
-        </div>
-      )}
-      <aside aria-describedby={feeHint ? "tour-fee-hint" : choiceHint ? "tour-choice-hint" : undefined} ref={tip} data-focus={target} tabIndex={-1} aria-labelledby="tour-tip-title" className="guide-tip">
+      <aside aria-describedby={feeHint ? "tour-fee-hint" : undefined} ref={tip} data-focus={target} tabIndex={-1} aria-labelledby="tour-tip-title" className="guide-tip">
         <MoveUp size={30} strokeWidth={2.7} className="guide-arrow" aria-hidden="true" />
         {children}
       </aside>
@@ -270,10 +268,27 @@ export function RoundGuide({ lang, beliefIncentiveArm, stakeArm, stage, onStep }
     setPhase("ready");
   }
 
-  function enterTour() {
-    reset("fast", 0.5);
-    setTourIndex(0);
-    onStep(1);
+  const [example, setExample] = useState<DrawExample | null>(null);
+
+  const linked = focus === "prior" ? example : null;
+  const hint = linked ? exampleHint(lang, linked.countA) : null;
+  const examplePrior = (a: number) => a === 5 ? 0.5 : a > 5 ? 0.2 : 0.8;
+
+  function enterTour(source: DrawExample) {
+    const show = () => {
+      setExample(source);
+      reset("fast", examplePrior(source.countA));
+      setTourIndex(0);
+      onStep(1);
+    };
+    // Capture the real deck and each ball before replacing the illustration.
+    // The browser interpolates to the live board after Spotlight positions it.
+    if (!document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      show();
+      return;
+    }
+    const transition = document.startViewTransition(() => flushSync(show));
+    transition.ready.catch(() => {}); // A resize can skip motion without skipping the update.
   }
 
   function exitTourToIntro() {
@@ -288,7 +303,7 @@ export function RoundGuide({ lang, beliefIncentiveArm, stakeArm, stage, onStep }
   }
 
   function reviewTour() {
-    reset("fast", 0.5);
+    reset("fast", example ? examplePrior(example.countA) : 0.5);
     setTourIndex(0);
     onStep(1);
   }
@@ -340,11 +355,12 @@ export function RoundGuide({ lang, beliefIncentiveArm, stakeArm, stage, onStep }
           </button>
         </div>
       )}
-      <div className="guide-stage" data-tour-step={focus}>
+      <div className="guide-stage" data-tour-step={focus} data-linked-example={linked ? "" : undefined}>
         <TrialRunner key={version} lang={lang} beliefIncentiveArm={beliefIncentiveArm}
           trial={round.trial} totalInBlock={1} onTrialFinished={() => onStep(3)}
           demo={{
             winner: round.winner,
+            exampleDraws: linked?.draws,
             guided,
             focus,
             onStart: () => setPhase("playing"),
@@ -358,25 +374,26 @@ export function RoundGuide({ lang, beliefIncentiveArm, stakeArm, stage, onStep }
           }}
         />
         {focus && (
-          <Spotlight target={focus} key={`${version}-${focus}`}
-            feeHint={focus === "signals" ? t.discountHint : undefined}
-            choiceHint={focus === "payoff" ? t.payoffChoiceHint : undefined}>
+          <Spotlight linkExample={!!linked} target={focus} key={`${version}-${focus}`}
+            feeHint={focus === "signals" ? t.discountHint : undefined}>
             <header className="flex items-center gap-2.5">
               {guided && (
                 <span className="shrink-0 rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-bold tabular-nums text-indigo-900">
                   {tourIndex + 1} / {tourStops.length}
                 </span>
               )}
-              <h2 id="tour-tip-title" className="text-lg font-bold leading-snug text-slate-950">{t.tips[focus][0]}</h2>
+              <h2 id="tour-tip-title" className="text-lg font-bold leading-snug text-slate-950">{hint?.[0] ?? t.tips[focus][0]}</h2>
             </header>
-            <p className="mt-1.5 text-[15px] leading-6 text-slate-700">{t.tips[focus][1]}</p>
+            <p className="mt-1.5 text-[15px] leading-6 text-slate-700">{hint ? hint[1] : focus === "signals" ? studyCopy[lang].reading
+              : focus === "signals-switch" ? studyCopy[lang].switchHint
+              : focus === "forecast" ? studyCopy[lang].guideClick : t.tips[focus][1]}</p>
             {guided && focus === "forecast-bonus" && (
               <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold leading-5 text-emerald-950">
                 <strong className="mr-1.5 text-emerald-900">
                   {incentivized ? t.incTitle : t.flatTitle}:
                 </strong>
                 {incentivized
-                  ? t.incRule(money(config.beliefBonusAmount))
+                  ? studyCopy[lang].pay + " " + money(config.beliefBonusAmount)
                   : t.flatRule(money(config.noIncentiveFlatBonus))}
               </div>
             )}
@@ -397,6 +414,7 @@ export function RoundGuide({ lang, beliefIncentiveArm, stakeArm, stage, onStep }
                       exitTourToIntro();
                     } else {
                       if (focus === "signals") reset("fast", priorB);
+                      if (tourIndex === 1 && example) reset("fast", examplePrior(example.countA));
                       setTourIndex(tourIndex - 1);
                     }
                   }}>
@@ -411,7 +429,7 @@ export function RoundGuide({ lang, beliefIncentiveArm, stakeArm, stage, onStep }
                       setTourIndex(tourIndex + 1);
                     }
                   }}>
-                  {tourIndex === tourStops.length - 1 ? t.fullDemo : t.next}<ArrowRight size={16} />
+                  {linked ? t.tips["prior-switch"][0] : tourIndex === tourStops.length - 1 ? t.fullDemo : t.next}<ArrowRight size={16} />
                 </button>
               </div>
             )}

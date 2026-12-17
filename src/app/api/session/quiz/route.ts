@@ -1,43 +1,40 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getParticipantById, updateParticipantProgress } from "@/lib/storage";
+import { quizKey } from "@/lib/session";
+import { isUuid } from "@/lib/trial-events";
 
 export async function POST(req: NextRequest) {
-  try {
-    const body = await req.json();
-    const participantId =
-      typeof body.participantId === "string" ? body.participantId.trim() : "";
-    const quizAttempts = Number(body.quizAttempts);
-
-    if (
-      !participantId ||
-      !Number.isInteger(quizAttempts) ||
-      quizAttempts < 1 ||
-      quizAttempts > 100
-    ) {
-      return NextResponse.json(
-        { error: "Invalid participantId or quizAttempts" },
-        { status: 400 }
-      );
-    }
-
-    const participant = await getParticipantById(participantId);
-    if (!participant) {
-      return NextResponse.json({ error: "Participant not found" }, { status: 404 });
-    }
-    if (participant.completedAt) {
-      return NextResponse.json(
-        { error: "Session already completed" },
-        { status: 409 }
-      );
-    }
-
-    await updateParticipantProgress(participantId, { quizAttempts });
-    return NextResponse.json({ ok: true });
-  } catch (err) {
-    console.error("Error in /api/session/quiz:", err);
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Internal server error" },
-      { status: 500 }
-    );
+  const body = await req.json().catch(() => null);
+  if (!body || !isUuid(body.participantId) || typeof body.question !== "string" ||
+    !Number.isInteger(body.answer) || body.answer < 0 || body.answer > 2 ||
+    !Number.isInteger(body.sequence) || body.sequence < 1) {
+    return NextResponse.json({ error: "Invalid answer" }, { status: 400 });
   }
+  const { participantId, question, answer, sequence } = body;
+  const p = await getParticipantById(participantId);
+  if (!p) return NextResponse.json({}, { status: 404 });
+  const responses = p.quizResponses ?? [];
+  const key: Record<string, number> = quizKey(p.beliefIncentiveArm);
+  const last = new Map(responses.map(r => [r.question, r.correct]));
+  const firstOpen = Object.keys(key).findIndex(k => !last.get(k));
+  const position = Object.keys(key).indexOf(question);
+  if (position < 0) return NextResponse.json({}, { status: 400 });
+  if (!p.completedAt && !p.quizPassedAt && sequence === responses.length + 1 && position <= firstOpen) {
+    const correct = key[question] === answer;
+    const now = new Date().toISOString();
+    const quizResponses = [...responses, { question, answer, correct, receivedAt: now }];
+    last.set(question, correct);
+    const passed = Object.keys(key).every(k => last.get(k));
+    const saved = await updateParticipantProgress(participantId, {
+      quizResponses, quizPassedAt: passed ? now : null,
+      quizAttempts: quizResponses.filter(r => !r.correct).length + 1,
+    });
+    if (saved) return NextResponse.json({ correct, passed });
+  }
+  const current = await getParticipantById(participantId);
+  const prior = current?.quizResponses?.[sequence - 1];
+  if (prior && prior.question === question && prior.answer === answer) {
+    return NextResponse.json({ correct: prior.correct, passed: !!current?.quizPassedAt });
+  }
+  return NextResponse.json({ error: "Reload to restore quiz" }, { status: 409 });
 }

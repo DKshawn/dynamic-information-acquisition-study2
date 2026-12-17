@@ -23,7 +23,7 @@ export const EXPERIMENT_CONFIG = {
   // Signal environment (Two-State, Two-Action with high diagnosticity)
   signalDiagnosticity: 0.7, // P(signal = trueState | trueState)
   priorStrengths: [0.5, 0.8] as const,
-  signalBatchSize: 32, // Transport buffer, refilled until the participant chooses.
+  signalBatchSize: 4, // Transport buffer, refilled until the participant chooses.
 
   // Supply regimes (within-subject)
   supplyModes: {

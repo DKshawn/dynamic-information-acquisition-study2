@@ -1,3 +1,4 @@
+import { validSchedule } from "@/lib/session";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { choicePayoff } from "@/lib/choice";
@@ -31,9 +32,9 @@ export async function POST(req: NextRequest) {
     const allTrials = await getTrialsForParticipant(participantId);
     const mainTrials = allTrials.filter((t) => !t.isPractice);
 
-    if (mainTrials.length === 0) {
+    if (!validSchedule(participant, allTrials)) {
       return NextResponse.json(
-        { error: "No completed main trials found for participant." },
+        { error: "Quiz, practice and all assigned main trials must be complete." },
         { status: 400 }
       );
     }
@@ -56,10 +57,7 @@ export async function POST(req: NextRequest) {
     let beliefBonus: number = EXPERIMENT_CONFIG.noIncentiveFlatBonus;
 
     if (participant.beliefIncentiveArm === "incentivized") {
-      const candidatePool =
-        mainTrials.length > 1
-          ? mainTrials.filter((_, idx) => idx !== choicePickPos)
-          : mainTrials;
+      const candidatePool = mainTrials.filter((_, idx) => idx !== choicePickPos);
       const beliefPick = candidatePool[crypto.randomInt(0, candidatePool.length)];
       beliefTrialIndex = beliefPick.trialIndex;
       beliefTrialTrueState = beliefPick.trueState;
@@ -110,12 +108,14 @@ export async function POST(req: NextRequest) {
       totalPay,
     };
 
-    await updateParticipantProgress(participantId, {
+    const wonWrite = await updateParticipantProgress(participantId, {
       completedAt: new Date().toISOString(),
       payoutSummary,
     });
 
-    return NextResponse.json({ payoutSummary });
+    const settled = wonWrite ? payoutSummary : (await getParticipantById(participantId))?.payoutSummary;
+    if (!settled) return NextResponse.json({ error: "Retry settlement" }, { status: 409 });
+    return NextResponse.json({ payoutSummary: settled });
   } catch (err) {
     console.error("Error in /api/session/complete:", err);
     return NextResponse.json(

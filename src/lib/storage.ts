@@ -49,17 +49,52 @@ async function readLocalJson<T>(filePath: string, fallback: T): Promise<T> {
   try {
     const raw = await fs.readFile(filePath, "utf-8");
     return JSON.parse(raw) as T;
-  } catch {
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     return fallback;
   }
 }
 
 async function writeLocalJson<T>(filePath: string, data: T): Promise<void> {
   await ensureLocalDir();
-  await fs.writeFile(filePath, JSON.stringify(data, null, 2), "utf-8");
+  const tmp = filePath + "." + randomUUID() + ".tmp";
+  await fs.writeFile(tmp, JSON.stringify(data), "utf-8");
+  await fs.rename(tmp, filePath);
 }
 
-export async function createParticipant(
+// In local preview several Next route bundles share one Node process.
+const local = globalThis as typeof globalThis & { diaWrites?: Promise<void> };
+function serialize<T>(fn: () => Promise<T>): Promise<T> {
+  if (isSupabaseConfigured()) return fn();
+  const run = (local.diaWrites ?? Promise.resolve()).then(fn);
+  local.diaWrites = run.then(() => {}, () => {});
+  return run;
+}
+
+export class DuplicateParticipantError extends Error {}
+
+export function createParticipant(record: ParticipantRecord) {
+  return serialize(() => insertParticipant(record));
+}
+
+export function saveTrialRecord(record: SavedTrialRecord) {
+  return serialize(() => insertTrial(record));
+}
+
+type Progress = {
+  quizResponses?: ParticipantRecord["quizResponses"];
+  quizPassedAt?: string | null;
+  quizAttempts?: number;
+  completedAt?: string;
+  payoutSummary?: PayoutSummary;
+};
+
+export function updateParticipantProgress(id: string, updates: Progress) {
+  return serialize(() => applyProgress(id, updates));
+
+}
+
+async function insertParticipant(
   record: ParticipantRecord
 ): Promise<ParticipantRecord> {
   if (isSupabaseConfigured()) {
@@ -77,17 +112,26 @@ export async function createParticipant(
         stake_arm: record.stakeArm,
         prng_seed: record.prngSeed,
         trial_schedule: record.trialSchedule,
+        study_version: record.studyVersion,
+        client_context: record.clientContext,
+        quiz_responses: [],
         quiz_attempts: record.quizAttempts,
         consent_accepted_at: record.consentAcceptedAt,
       })
       .select("*")
       .single();
 
+    if (error?.code === "23505") throw new DuplicateParticipantError();
     if (error) throw new Error(`Supabase insert participant failed: ${error.message}`);
     return mapParticipantRow(data);
   }
 
   const all = await readLocalJson<ParticipantRecord[]>(LOCAL_PARTICIPANTS_FILE, []);
+  if (all.some(p => p.id === record.id ||
+    (p.studyVersion === record.studyVersion && (p.studyId ?? "") === (record.studyId ?? "") &&
+     p.externalId.trim().toLowerCase() === record.externalId.toLowerCase()))) {
+    throw new DuplicateParticipantError();
+  }
   all.push(record);
   await writeLocalJson(LOCAL_PARTICIPANTS_FILE, all);
   return record;
@@ -111,21 +155,17 @@ export async function getParticipantById(
   return all.find((p) => p.id === id) ?? null;
 }
 
-export async function updateParticipantProgress(
-  id: string,
-  updates: {
-    quizAttempts?: number;
-    consentAcceptedAt?: string;
-    completedAt?: string;
-    payoutSummary?: PayoutSummary;
-  }
-): Promise<void> {
+async function applyProgress(id: string, updates: Progress): Promise<boolean> {
   if (isSupabaseConfigured()) {
     const sb = getSupabaseAdmin();
     const payload: Record<string, unknown> = {};
     if (updates.quizAttempts !== undefined) payload.quiz_attempts = updates.quizAttempts;
-    if (updates.consentAcceptedAt !== undefined)
-      payload.consent_accepted_at = updates.consentAcceptedAt;
+    const quiz = updates.quizResponses;
+    if (quiz) {
+      payload.quiz_responses = quiz;
+      payload.quiz_revision = quiz.length;
+      payload.quiz_passed_at = updates.quizPassedAt;
+    }
     if (updates.completedAt !== undefined) payload.completed_at = updates.completedAt;
     if (updates.payoutSummary !== undefined) {
       payload.payout_summary = updates.payoutSummary;
@@ -137,27 +177,24 @@ export async function updateParticipantProgress(
       payload.total_pay = updates.payoutSummary.totalPay;
     }
 
-    const { error } = await sb.from("participants").update(payload).eq("id", id);
+    // One atomic compare-and-set, even across different serverless instances.
+    let query = sb.from("participants").update(payload).eq("id", id).is("completed_at", null);
+    if (quiz) query = query.eq("quiz_revision", quiz.length - 1).is("quiz_passed_at", null);
+    if (updates.payoutSummary) query = query.is("payout_summary", null);
+    const { data, error } = await query.select("id");
     if (error) throw new Error(`Supabase update participant failed: ${error.message}`);
-    return;
+    return data.length === 1;
   }
 
   const all = await readLocalJson<ParticipantRecord[]>(LOCAL_PARTICIPANTS_FILE, []);
   const idx = all.findIndex((p) => p.id === id);
-  if (idx >= 0) {
-    all[idx] = {
-      ...all[idx],
-      ...(updates.quizAttempts !== undefined ? { quizAttempts: updates.quizAttempts } : {}),
-      ...(updates.consentAcceptedAt !== undefined
-        ? { consentAcceptedAt: updates.consentAcceptedAt }
-        : {}),
-      ...(updates.completedAt !== undefined ? { completedAt: updates.completedAt } : {}),
-      ...(updates.payoutSummary !== undefined
-        ? { payoutSummary: updates.payoutSummary }
-        : {}),
-    };
-    await writeLocalJson(LOCAL_PARTICIPANTS_FILE, all);
-  }
+  const p = all[idx];
+  if (!p || p.completedAt || p.payoutSummary) return false;
+  if (updates.quizResponses && (p.quizPassedAt ||
+    (p.quizResponses?.length ?? 0) !== updates.quizResponses.length - 1)) return false;
+  all[idx] = { ...p, ...updates };
+  await writeLocalJson(LOCAL_PARTICIPANTS_FILE, all);
+  return true;
 }
 
 export class DuplicateTrialError extends Error {
@@ -196,7 +233,7 @@ export async function getTrialForParticipant(
   );
 }
 
-export async function saveTrialRecord(record: SavedTrialRecord): Promise<void> {
+async function insertTrial(record: SavedTrialRecord): Promise<void> {
   if (isSupabaseConfigured()) {
     const sb = getSupabaseAdmin();
     const { error } = await sb.from("trials").insert({
@@ -291,6 +328,11 @@ export async function saveTrialEvents({ events, ...attempt }: TrialEventBatch): 
         signal_step: event.signalStep,
         card: event.card ?? null,
         page_persisted: event.pagePersisted ?? null,
+        viewport_width: event.viewportWidth,
+        viewport_height: event.viewportHeight,
+        signal: event.signal,
+        report_b: event.reportB,
+        buffer_through: event.bufferThrough,
       })),
       {
         onConflict: "participant_id,is_practice,trial_index,attempt_id,sequence",
@@ -370,6 +412,11 @@ export async function* exportTrialEvents(limit?: number): AsyncGenerator<Recorde
         signalStep: row.signal_step,
         card: row.card ?? undefined,
         pagePersisted: row.page_persisted ?? undefined,
+        viewportWidth: row.viewport_width,
+        viewportHeight: row.viewport_height,
+        signal: row.signal,
+        reportB: row.report_b == null ? undefined : Number(row.report_b),
+        bufferThrough: row.buffer_through,
         receivedAt: row.received_at,
       };
     }
@@ -538,6 +585,10 @@ function mapParticipantRow(row: any): ParticipantRecord {
     prngSeed: row.prng_seed,
     trialSchedule: row.trial_schedule,
     consentAcceptedAt: row.consent_accepted_at,
+    studyVersion: row.study_version,
+    clientContext: row.client_context,
+    quizResponses: row.quiz_responses,
+    quizPassedAt: row.quiz_passed_at,
   };
 }
 

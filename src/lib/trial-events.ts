@@ -1,3 +1,4 @@
+import { cached, remember } from "./client-session";
 import type {
   TrialEvent,
   TrialEventBatch,
@@ -13,15 +14,25 @@ export function isUuid(value: unknown): value is string {
   );
 }
 
+interface Log {
+  attemptId: string;
+  sequence: number;
+  pending: TrialEvent[];
+}
+
 export function createTrialEventRecorder(
   trial: Pick<TrialEventBatch, "participantId" | "trialIndex" | "isPractice">,
   startedAt: number,
-  readTrialState: (at: number) => Pick<TrialEvent, "activeTimeMs" | "signalStep">
+  readTrialState: (at: number) => Pick<TrialEvent, "activeTimeMs" | "signalStep">,
+  key: string, checkpoint: (event: TrialEvent) => void
 ) {
   const endpoint = "/api/trial/events";
-  const attemptId = crypto.randomUUID();
-  const pending: TrialEvent[] = [];
-  let sequence = 0;
+  const prior = cached<Log>(key + ":log");
+  const attemptId = prior?.attemptId ?? crypto.randomUUID();
+  const pending = prior?.pending ?? [];
+  let sequence = prior?.sequence ?? 0;
+  let finished = false;
+  const persist = () => remember(key + ":log", finished && !pending.length ? undefined : { attemptId, sequence, pending });
   let posting = false;
 
   const encode = (events: TrialEvent[]) =>
@@ -31,7 +42,7 @@ export function createTrialEventRecorder(
     fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      keepalive: true,
+      keepalive: true, signal: AbortSignal.timeout(12000),
       body,
     });
 
@@ -42,7 +53,7 @@ export function createTrialEventRecorder(
     let saved = false;
     try {
       saved = (await post(encode(batch))).ok;
-      if (saved) pending.splice(0, batch.length);
+      if (saved) { pending.splice(0, batch.length); persist(); }
     } catch {
       // Keep the batch available for retry.
     } finally {
@@ -69,17 +80,23 @@ export function createTrialEventRecorder(
 
   function record(
     eventType: TrialEventType,
-    details?: Pick<TrialEvent, "card" | "pagePersisted">,
+    details?: Pick<TrialEvent, "card" | "pagePersisted" | "reportB" | "signal" | "bufferThrough">,
     at = performance.now()
   ) {
     const now = eventType === "trial_start" ? startedAt : at;
-    pending.push({
+    const state = readTrialState(now);
+    const event: TrialEvent = {
       eventType,
       sequence: ++sequence,
-      elapsedTimeMs: Math.round(now - startedAt),
-      ...readTrialState(now),
+      elapsedTimeMs: Math.max(state.activeTimeMs, Math.round(now - startedAt)),
+      ...state,
+      viewportWidth: window.innerWidth, viewportHeight: window.innerHeight,
       ...details,
-    });
+    };
+    finished = eventType === "trial_saved";
+    pending.push(event);
+    persist();
+    checkpoint(event);
 
     if (eventType === "visibility_hidden" || eventType === "page_hide") {
       flushOnExit();
@@ -88,6 +105,6 @@ export function createTrialEventRecorder(
     }
   }
 
-  record("trial_start");
+  record(prior ? "attempt_resumed" : "trial_start");
   return { attemptId, record };
 }

@@ -9,6 +9,8 @@ const [even, strong] = EXPERIMENT_CONFIG.priorStrengths;
 const favored = Math.round(10 * strong);
 const chances = [favored, Math.round(10 * even), 10 - favored];
 
+export type DrawExample = { countA: number; draws: CardOption[] };
+
 type Deal = {
   countA: number;
   ticket: number;
@@ -46,7 +48,7 @@ function smooth(t: number) {
 
 export function DeckPips({ countA, className = "mt-1.5" }: { countA: number; className?: string }) {
   return (
-    <div className={`grid grid-cols-10 gap-0.5 ${className}`} aria-hidden="true">
+    <div data-deck-pips="" className={`grid grid-cols-10 gap-0.5 ${className}`} aria-hidden="true">
       {Array.from({ length: 10 }, (_, i) => {
         const isA = i < countA;
         return (
@@ -100,7 +102,7 @@ export function ThreeDecksVisual({
             </div>
 
             {/* 10-card miniature deck diagram */}
-            <DeckPips countA={n} />
+            <DeckPips countA={n} className={isSelected ? "mt-1.5 example-deck" : "mt-1.5"} />
 
             <div className="mt-1.5 flex items-center justify-between gap-1 text-[11px] font-bold sm:text-xs">
               <span className="rounded bg-sky-100/90 px-1.5 py-0.5 text-sky-900">
@@ -141,7 +143,7 @@ export function ThreeDecksVisual({
   );
 }
 
-function CardFace({
+export function CardFace({
   letter,
   selected,
   hiddenCard = false,
@@ -179,9 +181,7 @@ function CardFace({
           : "border-red-200 bg-white text-red-700"
       }`}
     >
-      <span className="absolute top-[12%] left-[15%] hidden size-[0.2em] rotate-45 bg-current sm:block" />
       {letter}
-      <span className="absolute right-[15%] bottom-[12%] hidden size-[0.2em] rotate-45 bg-current sm:block" />
     </span>
   );
 }
@@ -369,7 +369,7 @@ export default function SignalSource({
   initialCompleted?: boolean;
   onComplete?: () => void;
   onExitBack?: () => void;
-  onExitNext?: () => void;
+  onExitNext?: (example: DrawExample) => void;
 }) {
   return (
     <Example
@@ -396,7 +396,7 @@ function Example({
   initialCompleted?: boolean;
   onComplete?: () => void;
   onExitBack?: () => void;
-  onExitNext?: () => void;
+  onExitNext?: (example: DrawExample) => void;
 }) {
   const [deal, setDeal] = useState<Deal>(() =>
     newDeal(10 - favored, previewStage ? "B" : undefined)
@@ -405,6 +405,7 @@ function Example({
   const [stage, setStage] = useState<AnimationStage>(
     previewStage === "sealed" ? 4 : previewStage === "peek" ? 2 : 1
   );
+  const [exampleSide, setExampleSide] = useState<CardOption>("A");
   const [stageRun, setStageRun] = useState(0);
   const [stageDone, setStageDone] = useState(Boolean(previewStage));
   const [maxReached, setMaxReached] = useState<AnimationStage>(
@@ -429,9 +430,9 @@ function Example({
     setStageDone(true);
   }, []);
 
-  const handleDrawStageDone = useCallback((finished: 2 | 3 | 4) => {
+  const completedDraws = useRef<CardOption[]>([]);
+  const handleDrawStageDone = useCallback((finished: 2 | 3 | 4, draws?: CardOption[]) => {
     if (finished === 2) {
-      setMaxReached((prev) => (prev < 3 ? 3 : prev));
       setStageDone(true);
     } else if (finished === 3) {
       setMaxReached(4);
@@ -440,6 +441,7 @@ function Example({
       setMaxReached(4);
       setStageDone(true);
       setHasCompletedOnce(true);
+      completedDraws.current = draws ?? [];
       onCompleteRef.current?.();
     }
   }, []);
@@ -456,7 +458,13 @@ function Example({
   const isA = winner === "A";
   const cardHidden = previewStage === "peek" ? false : previewStage === "sealed" ? true : stage === 1 ? true : cardSealed;
 
+  const selectExample = (side: CardOption) => {
+    setExampleSide(side);
+    if (side === "B") setMaxReached((prev) => (prev < 3 ? 3 : prev));
+  };
+
   const replayStage = (target: AnimationStage, redraw = false) => {
+    if (target === 2) setExampleSide("A");
     setStageDone(false);
     setCardSealed(true);
     if (target === 1) {
@@ -574,15 +582,17 @@ function Example({
     !previewStage &&
     stageDone &&
     (stage < 4 || Boolean(onExitNext));
+  // Showing B unlocks sealing, even if the participant switches back to A.
+  const needsExampleB = stage === 2 && maxReached < 3;
   const nextStepLabel =
     stage === 1
       ? t.progressSteps[1]
       : stage === 2
-        ? t.progressSteps[2]
+        ? (needsExampleB ? t.exampleCaseBtn("B") : t.progressSteps[2])
         : stage === 3
           ? t.progressSteps[3]
           : instr.startTour;
-  const nextButtonTitle = stage < 4 ? t.nextStageBtn : instr.next;
+  const nextButtonTitle = stage < 4 ? t.nextStageBtn : instr.startTour;
   const prevButtonTitle = stage === 1 ? instr.back : t.prevStageBtn;
 
   return (
@@ -652,16 +662,19 @@ function Example({
       )}
 
       {/* Animation Box flanked outside by translucent Back (left) and Next step (right) buttons */}
-      <div className="grid grid-cols-2 items-center gap-2 md:grid-cols-[96px_minmax(0,1fr)_110px] md:gap-3">
+      <div className="grid grid-cols-2 items-center gap-2 xl:grid-cols-[96px_minmax(0,1fr)_110px] xl:gap-3">
         {/* Outside Left: Back */}
-        <div className="order-2 flex justify-start md:order-1 md:justify-center">
+        <div className="order-2 flex justify-start xl:order-1 xl:justify-center">
           {showPrevBtn && (
             <button
               type="button"
-              onClick={() =>
-                stage === 1 ? onExitBack?.() : replayStage((stage - 1) as AnimationStage)
-              }
-              className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-300/70 bg-white/55 px-3 py-2 text-xs font-bold text-slate-800 shadow-sm backdrop-blur-xs transition hover:bg-white/95 md:w-full md:flex-col md:justify-center md:gap-1.5 md:px-2 md:py-4 md:text-center sm:text-sm cursor-pointer"
+              onClick={() => {
+                if (stage === 1) return onExitBack?.();
+                if (stage === 2 && exampleSide === "B") return selectExample("A");
+                replayStage((stage - 1) as AnimationStage);
+                if (stage === 3) selectExample("B");
+              }}
+              className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-300/70 bg-white/55 px-3 py-2 text-xs font-bold text-slate-800 shadow-sm backdrop-blur-xs transition hover:bg-white/95 xl:w-full xl:flex-col xl:justify-center xl:gap-1.5 xl:px-2 xl:py-4 xl:text-center sm:text-sm cursor-pointer"
             >
               <ArrowLeft size={20} aria-hidden="true" />
               <span>{prevButtonTitle}</span>
@@ -670,7 +683,7 @@ function Example({
         </div>
 
         {/* Center: Bordered Animation Area */}
-        <div className="order-1 col-span-2 rounded-2xl border border-slate-200 bg-slate-50/35 p-2 sm:p-2.5 md:order-2 md:col-span-1">
+        <div className="order-1 col-span-2 rounded-2xl border border-slate-200 bg-slate-50/35 p-2 sm:p-2.5 xl:order-2 xl:col-span-1">
           {/* 3 visual decks displayed right inside the animation canvas where attention stays */}
           <div className="mb-2.5 rounded-xl border border-indigo-200/80 bg-white px-3 py-2 shadow-2xs">
             <p className="mb-2 text-center text-xs font-bold leading-5 text-slate-800 sm:text-sm">
@@ -814,6 +827,8 @@ function Example({
 
           {/* Progressive Reveal: Step 1 Card Goal -> Step 2 Bag then Meaning -> Step 3 Seal -> Step 4 Signals */}
           <SignalDraw
+            exampleSide={exampleSide}
+            onExampleChange={selectExample}
             lang={lang}
             winner={winner}
             stage={stage}
@@ -829,20 +844,22 @@ function Example({
         </div>
 
         {/* Outside Right: Next step */}
-        <div className="order-3 flex justify-end md:justify-center">
+        <div className="order-3 flex justify-end xl:justify-center">
           {showNextBtn && (
             <button
               type="button"
-              onClick={() =>
-                stage < 4 ? replayStage((stage + 1) as AnimationStage) : onExitNext?.()
-              }
-              className="inline-flex items-center gap-1.5 rounded-2xl border border-indigo-400/60 bg-indigo-700/75 px-3.5 py-2 text-xs font-bold text-white shadow-sm backdrop-blur-xs transition hover:bg-indigo-700/95 md:w-full md:flex-col md:justify-center md:gap-1.5 md:px-2 md:py-4 md:text-center sm:text-sm cursor-pointer"
+              onClick={() => {
+                if (needsExampleB) return selectExample("B");
+                if (stage < 4) return replayStage((stage + 1) as AnimationStage);
+                onExitNext?.({ countA, draws: completedDraws.current });
+              }}
+              className="inline-flex items-center gap-1.5 rounded-2xl border border-indigo-400/60 bg-indigo-700/75 px-3.5 py-2 text-xs font-bold text-white shadow-sm backdrop-blur-xs transition hover:bg-indigo-700/95 xl:w-full xl:flex-col xl:justify-center xl:gap-1.5 xl:px-2 xl:py-4 xl:text-center sm:text-sm cursor-pointer"
             >
               <ArrowRight size={20} aria-hidden="true" />
               <span>{nextButtonTitle}</span>
-              <span className="hidden text-[11px] font-semibold leading-tight text-indigo-100 md:block">
+              {stage < 4 && <span className="hidden text-[11px] font-semibold leading-tight text-indigo-100 xl:block">
                 {nextStepLabel}
-              </span>
+              </span>}
             </button>
           )}
         </div>
