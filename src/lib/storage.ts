@@ -478,7 +478,7 @@ export async function* exportParticipants(): AsyncGenerator<ExportParticipant> {
       ...mapParticipantRow(row),
       choiceBonusTrialIndex: row.choice_bonus_trial_index,
       beliefBonusTrialIndex: row.belief_bonus_trial_index,
-      basePay: row.base_pay,
+      basePay: row.payout_summary?.basePay ?? row.client_context?.basePay ?? row.base_pay,
       choiceBonus: row.choice_bonus,
       beliefBonus: row.belief_bonus,
       totalPay: row.total_pay,

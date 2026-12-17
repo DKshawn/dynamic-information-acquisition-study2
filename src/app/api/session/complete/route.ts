@@ -1,3 +1,4 @@
+import { completionLink } from "@/lib/prolific";
 import { validSchedule } from "@/lib/session";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest) {
 
     // Idempotent: if already completed, return existing payoutSummary
     if (participant.payoutSummary) {
-      return NextResponse.json({ payoutSummary: participant.payoutSummary });
+      return NextResponse.json({ payoutSummary: participant.payoutSummary, completionUrl: completionLink(participant) });
     }
 
     const allTrials = await getTrialsForParticipant(participantId);
@@ -81,7 +82,7 @@ export async function POST(req: NextRequest) {
         : 0;
     }
 
-    const basePay = EXPERIMENT_CONFIG.basePay;
+    const basePay = participant.clientContext?.basePay ?? EXPERIMENT_CONFIG.basePay;
     const totalPay = Number((basePay + choiceBonus + beliefBonus).toFixed(2));
 
     const payoutSummary: PayoutSummary = {
@@ -115,7 +116,7 @@ export async function POST(req: NextRequest) {
 
     const settled = wonWrite ? payoutSummary : (await getParticipantById(participantId))?.payoutSummary;
     if (!settled) return NextResponse.json({ error: "Retry settlement" }, { status: 409 });
-    return NextResponse.json({ payoutSummary: settled });
+    return NextResponse.json({ payoutSummary: settled, completionUrl: completionLink(participant) });
   } catch (err) {
     console.error("Error in /api/session/complete:", err);
     return NextResponse.json(

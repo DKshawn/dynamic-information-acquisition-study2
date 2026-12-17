@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    if (params.get("format") === "csv") return await downloadCsv(table, limit);
+    if (params.get("format") === "csv") return await downloadCsv(table, limit, params.get("study_id")?.trim());
     if (table === "trial_events") {
       return NextResponse.json({ events: await listTrialEvents(limit) }, { headers });
     }

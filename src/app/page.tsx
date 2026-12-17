@@ -5,7 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
 import { makeQuizOrder, fixedQuizOrder } from "@/lib/session";
 import { studyCopy } from "@/lib/study-copy";
-import { cached, journalKey, pendingKey, postJson, remember, type Pending } from "@/lib/client-session";
+import { pilotCopy } from "@/lib/pilot-copy";
+import { persistParticipant, cached, journalKey, pendingKey, postJson, remember, type Pending } from "@/lib/client-session";
 import { generateTrialPlan } from "@/lib/bayesian";
 import { formatMoney, Lang, parseLang, TRANSLATIONS } from "@/lib/i18n";
 import {
@@ -20,6 +21,7 @@ import CompletionSummary from "@/components/CompletionSummary";
 
 type Phase =
   | "welcome"
+  | "returned"
   | "instructions"
   | "practice_intro"
   | "practice"
@@ -40,14 +42,18 @@ function ExperimentContent() {
   // Development preview runs in memory without a participant session.
   const previewGuide = process.env.NODE_ENV === "development" && searchParams.get("preview") === "guide";
 
-  const detectedPlatform: PlatformSource = prolificPid
+  const prolific = searchParams.has("PROLIFIC_PID") || EXPERIMENT_CONFIG.platformMode === "prolific";
+  const invalidLink = prolific && !previewGuide && [prolificPid, studyId, sessionId].some(
+    id => !id || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)
+  );
+  const detectedPlatform: PlatformSource = prolific
     ? "prolific"
     : urlPid
     ? "lab"
     : "direct";
 
   const [lang, setLang] = useState<Lang>(parseLang(urlLang));
-  const [phase, setPhase] = useState<Phase>(previewGuide ? "instructions" : "welcome");
+  const [phase, setPhase] = useState<Phase>(previewGuide && searchParams.get("step") !== "welcome" ? "instructions" : "welcome");
   const [externalId, setExternalId] = useState<string>(
     prolificPid || urlPid || ""
   );
@@ -77,7 +83,28 @@ function ExperimentContent() {
   const [quizOrder, setQuizOrder] = useState(fixedQuizOrder);
   const [responses, setResponses] = useState<QuizResponse[]>([]);
   const langs = useRef<Lang[]>([]);
-  const sessionKey = "dia:v2:" + searchParams.toString();
+  const pilot = pilotCopy[lang];
+  const [completionUrl, setCompletionUrl] = useState<string>();
+  const sessionKey = prolific && !previewGuide
+    ? "dia:prolific:" + JSON.stringify([studyId, prolificPid, sessionId])
+    : "dia:v2:" + searchParams.toString();
+  const [access, setAccess] = useState<"checking" | "open" | "busy">(
+    prolific && !previewGuide ? "checking" : "open"
+  );
+  useEffect(() => {
+    if (!prolific || previewGuide || invalidLink || !navigator.locks) {
+      setAccess("open");
+      return;
+    }
+    let closed = false;
+    let unlock: (() => void) | undefined;
+    void navigator.locks.request(sessionKey, { ifAvailable: true }, lock => {
+      if (closed) return;
+      setAccess(lock ? "open" : "busy");
+      if (lock) return new Promise<void>(resolve => { unlock = resolve; });
+    }).catch(() => { if (!closed) setAccess("open"); });
+    return () => { closed = true; unlock?.(); };
+  }, [sessionKey, prolific, previewGuide, invalidLink]);
   const mounted = useRef(false);
   const copy = studyCopy[lang];
 
@@ -90,6 +117,10 @@ function ExperimentContent() {
       setLang(parseLang(urlLang));
       return;
     }
+    if (prolific) {
+      setLang(parseLang(urlLang));
+      return;
+    }
     if (urlLang === "en" || urlLang === "ja" || urlLang === "zh") {
       setLang(urlLang);
       window.localStorage.setItem("dia_lang", urlLang);
@@ -99,7 +130,7 @@ function ExperimentContent() {
         setLang(saved);
       }
     }
-  }, [urlLang, previewGuide]);
+  }, [urlLang, previewGuide, prolific]);
 
   useEffect(() => {
     if (prolificPid) setExternalId(prolificPid);
@@ -127,6 +158,7 @@ function ExperimentContent() {
       if (!res.ok) throw Error();
       const data = await res.json();
       if (!data.payoutSummary) throw Error();
+      setCompletionUrl(data.completionUrl);
       setPayoutSummary(data.payoutSummary);
       setPhase("complete");
     } catch {
@@ -155,6 +187,7 @@ function ExperimentContent() {
       if (!res.ok) throw Error();
       const data = await res.json();
       const id: string = data.participantId;
+      if (prolific) persistParticipant(id);
       setLang(data.language);
       setParticipantId(id);
       setBeliefIncentiveArm(data.beliefIncentiveArm);
@@ -162,7 +195,12 @@ function ExperimentContent() {
       setCounts({ practice: data.practiceCount, main: data.mainCount });
       setQuizOrder(data.quizOrder ?? fixedQuizOrder);
       setResponses(data.responses);
+      if (data.quizStopped) {
+        setPhase("returned");
+        return;
+      }
       if (data.payoutSummary) {
+        setCompletionUrl(data.completionUrl);
         setPayoutSummary(data.payoutSummary);
         setPhase("complete");
         return;
@@ -186,24 +224,28 @@ function ExperimentContent() {
   }
 
   useEffect(() => {
-    if (mounted.current || previewGuide) return;
+    if (mounted.current || previewGuide || invalidLink || access !== "open") return;
     mounted.current = true;
     const entry = cached<Entry>(sessionKey);
-    if (entry && performance.getEntriesByType("navigation").some(e =>
-      (e as PerformanceNavigationTiming).type === "reload")) {
+    if (entry && (prolific || performance.getEntriesByType("navigation").some(e =>
+      (e as PerformanceNavigationTiming).type === "reload"))) {
       setLang(entry.language);
       setExternalId(entry.externalId);
       setConsentChecked(true);
       void enter(entry);
     }
-  }, []);
+  }, [access]);
 
   const handleStart = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (starting) return;
+    if (starting || invalidLink || access !== "open") return;
     const id = externalId.trim();
     if (!id || !consentChecked) {
       setErrorMsg(id ? t.welcome.errMissingConsent : t.welcome.errMissingId);
+      return;
+    }
+    if (previewGuide) {
+      setPhase("instructions");
       return;
     }
     const existing = cached<Entry>(sessionKey);
@@ -217,7 +259,9 @@ function ExperimentContent() {
     if (previewGuide) return;
     const res = await postJson("/api/session/quiz", { participantId, question, answer, sequence });
     if (!res.ok) throw Error();
-    return Boolean((await res.json()).passed);
+    const data = await res.json();
+    if (data.stopped) setPhase("returned");
+    return Boolean(data.passed);
   }
 
   const handleTrialFinished = async (next?: ClientTrial | null) => {
@@ -259,7 +303,7 @@ function ExperimentContent() {
             </span>
           )}
           {/* Top-right Language Switcher */}
-          {!participantId && <div
+          {!participantId && !prolific && <div
             role="group"
             aria-label="Language switcher"
             className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-2xs"
@@ -286,6 +330,14 @@ function ExperimentContent() {
         </div>
       </div>
 
+      {phase === "returned" && (
+        <section role="status" className="mx-auto mt-10 max-w-xl rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+          <h1 className="text-xl font-bold text-slate-900">{pilot.stop}</h1>
+          <p className="mt-3 text-slate-700">{pilot.reason}</p>
+          <p className="mt-5 rounded-xl bg-indigo-50 p-4 font-medium leading-6 text-indigo-950">{pilot.action}</p>
+        </section>
+      )}
+
       {phase === "welcome" && (
         <div className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white p-8 shadow-sm space-y-6">
           <div className="space-y-2 border-b border-slate-100 pb-4">
@@ -309,10 +361,15 @@ function ExperimentContent() {
             </h2>
             <p>{t.welcome.consentP1}</p>
             <p>{t.welcome.consentP2}</p>
-            <p>{copy.useTab}</p>
+            <p>{prolific ? pilot.tab : copy.useTab}</p>
+            {prolific && <p className="font-medium">{pilot.limit}</p>}
           </div>
 
-          <form onSubmit={handleStart} className="space-y-4">
+          {invalidLink || access === "busy" ? (
+            <p role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">
+              {invalidLink ? pilot.link : pilot.busy}
+            </p>
+          ) : <form onSubmit={handleStart} className="space-y-4">
             <div>
               <label className="block text-base font-semibold text-slate-800 mb-1.5">
                 {prolificPid
@@ -347,12 +404,12 @@ function ExperimentContent() {
 
             <button
               type="submit"
-              disabled={starting}
+              disabled={starting || access !== "open"}
               className="w-full rounded-xl bg-slate-900 px-6 py-3.5 text-base font-bold text-white hover:bg-slate-800 disabled:opacity-50"
             >
               {starting ? t.welcome.preparingBtn : t.welcome.startBtn}
             </button>
-          </form>
+          </form>}
         </div>
       )}
 
@@ -362,6 +419,9 @@ function ExperimentContent() {
           beliefIncentiveArm={beliefIncentiveArm}
           stakeArm={practiceTrials[0]?.trial.stakeArm ?? "lower"}
           quizOrder={quizOrder}
+          prolific={prolific}
+          previewQuiz={previewGuide && searchParams.get("step") === "quiz"}
+          onStop={() => setPhase("returned")}
           initial={responses}
           onAnswer={handleAnswer}
           onComplete={() => { setCurrentIdx(0); setPhase("practice_intro"); }}
@@ -450,6 +510,7 @@ function ExperimentContent() {
           participantId={participantId}
           externalId={externalId}
           platform={detectedPlatform}
+          completionUrl={completionUrl}
           payout={payoutSummary}
         />
       )}

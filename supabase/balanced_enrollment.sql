@@ -1,6 +1,7 @@
 -- Apply after schema.sql or study2_upgrade.sql and before deploying the new start route.
 -- Existing sessions keep their original assignments and schedules.
 begin;
+alter table public.participants alter column base_pay set default 3.00;
 create index if not exists participants_assignment_counts
   on public.participants (study_version, coalesce(study_id, ''), stake_arm, belief_incentive_arm);
 
@@ -34,12 +35,12 @@ begin
   insert into public.participants (
     id, external_id, platform, language, study_id, session_id, study_version,
     stake_arm, belief_incentive_arm, prng_seed, trial_schedule, client_context,
-    quiz_responses, consent_accepted_at
+    quiz_responses, consent_accepted_at, base_pay
   ) values (
     (entry->>'id')::uuid, entry->>'externalId', entry->>'platform', entry->>'language',
     entry->>'studyId', entry->>'sessionId', version_id, menu, incentive,
     entry->>'prngSeed', schedules->menu, entry->'clientContext',
-    '[]'::jsonb, (entry->>'consentAcceptedAt')::timestamptz
+    '[]'::jsonb, (entry->>'consentAcceptedAt')::timestamptz, coalesce((entry->>'basePay')::numeric, 3.00)
   ) returning *;
 end;
 $$;

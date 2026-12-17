@@ -5,7 +5,7 @@ export const EXPERIMENT_CONFIG = {
   jpyPerUsd: 150,
 
   // Fixed participation fee
-  basePay: 2.0,
+  basePay: 3.0,
 
   // Participant-level prize menu, independent of the forecast incentive.
   stakeMenus: {
@@ -47,5 +47,4 @@ export const EXPERIMENT_CONFIG = {
 
   // Platform integration hooks (configured via env vars when ready for Prolific)
   platformMode: process.env.NEXT_PUBLIC_PLATFORM_MODE || "auto",
-  prolificCompletionUrl: process.env.NEXT_PUBLIC_PROLIFIC_COMPLETION_URL || "",
 } as const;

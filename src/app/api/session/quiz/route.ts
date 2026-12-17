@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getParticipantById, updateParticipantProgress } from "@/lib/storage";
-import { fixedQuizOrder, quizKey } from "@/lib/session";
+import { fixedQuizOrder, quizKey, quizStop } from "@/lib/session";
 import { isUuid } from "@/lib/trial-events";
 
 export async function POST(req: NextRequest) {
@@ -22,7 +22,9 @@ export async function POST(req: NextRequest) {
   const optionOrder = (p.clientContext?.quizOrder ?? fixedQuizOrder)[question];
   const answer = optionOrder[displayPosition];
   const correctPosition = optionOrder.indexOf(key[question]);
-  if (!p.completedAt && !p.quizPassedAt && sequence === responses.length + 1 && position <= firstOpen) {
+  const prolific = p.platform === "prolific";
+  const stopped = !!quizStop(p.platform, responses);
+  if (!stopped && (!prolific || position === firstOpen) && !p.completedAt && !p.quizPassedAt && sequence === responses.length + 1 && position <= firstOpen) {
     const correct = key[question] === answer;
     const now = new Date().toISOString();
     const quizResponses = [...responses, { question, answer, optionOrder, displayPosition, correctPosition, correct, receivedAt: now }];
@@ -32,12 +34,12 @@ export async function POST(req: NextRequest) {
       quizResponses, quizPassedAt: passed ? now : null,
       quizAttempts: quizResponses.filter(r => !r.correct).length + 1,
     });
-    if (saved) return NextResponse.json({ correct, passed });
+    if (saved) return NextResponse.json({ correct, passed, stopped: !!quizStop(p.platform, quizResponses) });
   }
   const current = await getParticipantById(participantId);
   const prior = current?.quizResponses?.[sequence - 1];
   if (prior && prior.question === question && prior.answer === answer) {
-    return NextResponse.json({ correct: prior.correct, passed: !!current?.quizPassedAt });
+    return NextResponse.json({ correct: prior.correct, passed: !!current?.quizPassedAt, stopped: !!quizStop(p.platform, current?.quizResponses) });
   }
   return NextResponse.json({ error: "Reload to restore quiz" }, { status: 409 });
 }

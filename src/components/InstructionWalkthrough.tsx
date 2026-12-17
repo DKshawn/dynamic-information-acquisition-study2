@@ -7,6 +7,7 @@ import { Lang, TRANSLATIONS } from "@/lib/i18n";
 import type { BeliefIncentiveArm, ClientTrial, StakeArm } from "@/types/experiment";
 import { RoundGuide } from "./InstructionDemos";
 import { quizKey } from "@/lib/session";
+import { pilotCopy } from "@/lib/pilot-copy";
 import { studyCopy } from "@/lib/study-copy";
 import type { QuizOrder, QuizResponse } from "@/types/experiment";
 import TrialRunner, { type QuizSnapshot } from "./TrialRunner";
@@ -17,6 +18,9 @@ interface InstructionWalkthroughProps {
   stakeArm: StakeArm;
   quizOrder: QuizOrder;
   initial?: QuizResponse[];
+  prolific: boolean;
+  previewQuiz?: boolean;
+  onStop: () => void;
   onAnswer: (question: string, answer: number, sequence: number) => Promise<boolean | undefined>;
   onComplete: () => void;
 }
@@ -79,7 +83,7 @@ function QuestionScreenPreview({
 const primary = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-indigo-700 px-5 text-sm font-bold text-white shadow-xs hover:bg-indigo-800 disabled:opacity-60";
 
 export default function InstructionWalkthrough({
-  lang, beliefIncentiveArm, stakeArm, quizOrder, initial = [], onAnswer, onComplete,
+  lang, beliefIncentiveArm, stakeArm, quizOrder, initial = [], onAnswer, onComplete, prolific, onStop, previewQuiz,
 }: InstructionWalkthroughProps) {
   const t = TRANSLATIONS[lang].instructions;
   const copy = studyCopy[lang];
@@ -88,7 +92,7 @@ export default function InstructionWalkthrough({
     id, item: t.questions[id], correct: quizOrder[id].indexOf(quizKey[id]),
   }));
   const restored = Object.fromEntries(initial.map(r => [r.question, r.displayPosition ?? r.answer]));
-  const [step, setStep] = useState(initial.length ? 3 : 0);
+  const [step, setStep] = useState(initial.length || previewQuiz ? 3 : 0);
   const [quizIndex, setQuizIndex] = useState(Math.max(0, questions.findIndex(q => restored[q.id] !== q.correct)));
   const [answers, setAnswers] = useState<Answers>(restored);
   const [checked, setChecked] = useState<Answers>(restored);
@@ -96,6 +100,9 @@ export default function InstructionWalkthrough({
   const [submitting, setSubmitting] = useState(false);
   const [failed, setFailed] = useState(false);
   const currentQ = questions[quizIndex];
+  const pilot = pilotCopy[lang];
+  const [missed, setMissed] = useState(() => new Set(initial.filter(r => !r.correct).map(r => r.question)));
+  const secondTry = prolific && missed.has(currentQ.id);
   const missingCurrent = answers[currentQ.id] === undefined;
   const wrongCurrent =
     !missingCurrent &&
@@ -118,13 +125,18 @@ export default function InstructionWalkthrough({
       setChecked({ ...(checked ?? {}), [id]: -1 });
       return;
     }
+    if (secondTry && checked[id] === selected) return;
     setSubmitting(true);
     try {
       const passed = await onAnswer(id, selected, sequence);
       setFailed(false);
       setSequence(n => n + 1);
       setChecked({ ...checked, [id]: selected });
-      if (selected !== correct) return;
+      if (selected !== correct) {
+        if (secondTry) onStop();
+        else if (prolific) setMissed(prev => new Set(prev).add(id));
+        return;
+      }
       if (passed || (passed === undefined && quizIndex === questions.length - 1)) {
         onComplete();
       } else {
@@ -169,7 +181,7 @@ export default function InstructionWalkthrough({
                   <span className="rounded-full bg-indigo-100 px-3 py-0.5 text-sm font-bold tabular-nums text-indigo-900">
                     {quizIndex + 1} / {questions.length}
                   </span>
-                  <span className="text-sm text-slate-600">{t.quizHelp}</span>
+                  <span className="text-sm text-slate-600">{prolific ? pilot.limit : t.quizHelp}</span>
                 </div>
                 <div className="flex items-center gap-1.5" aria-hidden="true">
                   {questions.map((q, idx) => (
@@ -187,6 +199,10 @@ export default function InstructionWalkthrough({
                 </div>
               </div>
 
+              <details className="mb-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-sm leading-6 text-slate-700">
+                <summary className="cursor-pointer font-semibold text-indigo-800">{pilot.review}</summary>
+                <ul className="mt-1 list-disc space-y-1 pl-5">{pilot.rules.map(rule => <li key={rule}>{rule}</li>)}</ul>
+              </details>
               {(() => {
                 const { id, item } = currentQ;
                 const review = wrongCurrent || missingFlagged;
@@ -208,7 +224,7 @@ export default function InstructionWalkthrough({
                                 ? "border-indigo-500 bg-indigo-50 text-indigo-950"
                                 : "border-slate-200 text-slate-700 hover:bg-slate-50"
                         }`}>
-                          <input type="radio" name={id} value={index} checked={answers[id] === index}
+                          <input type="radio" disabled={secondTry && checked[id] === index} name={id} value={index} checked={answers[id] === index}
                             onChange={() => setAnswers({ ...answers, [id]: index })}
                             className="size-4 shrink-0 accent-indigo-700" />
                           {item.opts[optionId]}
@@ -223,7 +239,7 @@ export default function InstructionWalkthrough({
                     {failed && <p className="mt-3 text-red-800" role="alert">{copy.offline}</p>}
                     {review && (
                       <p role="alert" className="mt-2 text-sm font-semibold text-amber-900">
-                        {missingFlagged ? t.quizMissingError : t.quizWrongError}
+                        {missingFlagged ? t.quizMissingError : secondTry ? pilot.retry : t.quizWrongError}
                       </p>
                     )}
                   </fieldset>
@@ -235,12 +251,12 @@ export default function InstructionWalkthrough({
               <button
                 type="button"
                 disabled={submitting || failed}
-                onClick={() => (quizIndex > 0 ? setQuizIndex((idx) => idx - 1) : setStep(step - 1))}
+                onClick={() => (!prolific && quizIndex > 0 ? setQuizIndex((idx) => idx - 1) : setStep(step - 1))}
                 className="inline-flex min-h-10 items-center gap-2 rounded-xl px-3 text-base font-semibold text-slate-600 hover:bg-slate-50"
               >
                 <ArrowLeft size={18} />{t.back}
               </button>
-              <button type="button" key="submit" onClick={checkAnswers} disabled={submitting} className={primary}>
+              <button type="button" key="submit" onClick={checkAnswers} disabled={submitting || (secondTry && wrongCurrent)} className={primary}>
                 {failed ? copy.retry : quizIndex < questions.length - 1
                   ? t.next
                   : submitting

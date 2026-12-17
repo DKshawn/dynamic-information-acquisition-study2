@@ -20,6 +20,28 @@ const csvFiles = [
 ] as const;
 
 export default function AdminPage() {
+  const [studyId, setStudyId] = useState("");
+  const [bonusError, setBonusError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  async function downloadBonuses() {
+    setExporting(true);
+    setBonusError("");
+    try {
+      const res = await fetch("/api/export?format=csv&table=prolific_bonus&study_id=" +
+        encodeURIComponent(studyId.trim()), { cache: "no-store" });
+      if (!res.ok) return setBonusError((await res.json()).error);
+      const url = URL.createObjectURL(await res.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "prolific_bonus.csv";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch {
+      setBonusError("Download failed. Check your connection and try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
   const [tokenInput, setTokenInput] = useState<string>("");
   const [needsAuth, setNeedsAuth] = useState(false);
   const [data, setData] = useState<ExportPayload | null>(null);
@@ -243,6 +265,21 @@ export default function AdminPage() {
                   </span>
                 </a>
               ))}
+            </div>
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
+              <h3 className="font-semibold text-slate-900">Prolific bonus payments · USD</h3>
+              <p className="mt-1 text-sm text-slate-700">Completed submissions with a positive bonus only. Includes card and bar bonuses, excludes base pay.</p>
+              <div className="my-3 flex flex-wrap gap-2">
+                <input aria-label="Prolific Study ID" placeholder="Prolific Study ID" value={studyId}
+                  onChange={e => { setStudyId(e.target.value); setBonusError(""); }}
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
+                <button disabled={!studyId.trim() || exporting} onClick={downloadBonuses}
+                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                  <Download size={17} />{exporting ? "Preparing…" : "Download prolific_bonus.csv"}
+                </button>
+              </div>
+              {bonusError && <p role="alert" className="mb-2 text-sm font-medium text-red-800">{bonusError}</p>}
+              <p className="text-xs text-slate-600">Match submission IDs against Prolific and remove previews and previous payments. Paste rows without the header into Bulk bonus payment. Downloading does not send or track payments.</p>
             </div>
             <p className="text-xs text-slate-600">
               Forecasts and posteriors refer to Card B. Elapsed times are in milliseconds. Payouts are in USD.

@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { completionLink } from "@/lib/prolific";
+import { EXPERIMENT_CONFIG } from "@/config/experiment";
+import { quizStop } from "@/lib/session";
 import crypto from "crypto";
 import { generateTrialPlan } from "@/lib/bayesian";
 import { parseLang } from "@/lib/i18n";
@@ -32,6 +35,10 @@ export async function POST(req: NextRequest) {
 
     const studyId = body.studyId ? String(body.studyId).slice(0, 128) : null;
     const sessionId = body.sessionId ? String(body.sessionId).slice(0, 128) : null;
+
+    if (platform === "prolific" && [externalId, studyId, sessionId].some(
+      id => !id || !/^[a-zA-Z0-9_-]+$/.test(id)
+    )) return NextResponse.json({ error: "Incomplete Prolific link" }, { status: 400 });
 
     // Production always considers all four cells. Preview overrides are development-only.
     const dev = process.env.NODE_ENV === "development";
@@ -70,6 +77,8 @@ export async function POST(req: NextRequest) {
         mainCount: schedule.filter(t => !t.isPractice).length,
         quizOrder: person.clientContext?.quizOrder ?? fixedQuizOrder,
         quizPassed: !!person.quizPassedAt, responses: person.quizResponses ?? [],
+        quizStopped: !!quizStop(person.platform, person.quizResponses),
+        completionUrl: person.payoutSummary ? completionLink(person) : undefined,
         trial: visibleTrial(pending), payoutSummary: person.payoutSummary,
       }, { headers: { "Cache-Control": "no-store" } });
     }
@@ -78,7 +87,7 @@ export async function POST(req: NextRequest) {
     const size = (n: unknown) => typeof n === "number" && Number.isInteger(n) && n > 0 && n < 100000 ? n : 0;
     const languages = Array.isArray(body.languages)
       ? body.languages.filter((v: unknown) => v === "en" || v === "zh" || v === "ja").slice(-100) : [];
-    const context = { width: size(body.width), height: size(body.height), languages,
+    const context = { basePay: EXPERIMENT_CONFIG.basePay, width: size(body.width), height: size(body.height), languages,
       quizOrder: makeQuizOrder(limit => crypto.randomInt(limit)) };
 
     const prngSeed = `${participantId}-${crypto.randomBytes(6).toString("hex")}`;
@@ -94,7 +103,7 @@ export async function POST(req: NextRequest) {
       studyId,
       sessionId,
       prngSeed,
-      studyVersion, clientContext: context, quizResponses: [],
+      basePay: EXPERIMENT_CONFIG.basePay, studyVersion, clientContext: context, quizResponses: [],
       quizAttempts: 0,
       consentAcceptedAt: new Date().toISOString(),
       completedAt: null,

@@ -2,7 +2,7 @@ import type {
   ParticipantRecord, PayoutSummary, SavedTrialRecord,
 } from "@/types/experiment";
 import { posteriorFromBalance, isBsrWin } from "@/lib/bayesian";
-import { quizKey } from "@/lib/session";
+import { quizKey, quizStop } from "@/lib/session";
 import { discountedPrize } from "@/lib/choice";
 import { exportParticipants, exportTrialEvents, exportTrials } from "@/lib/storage";
 
@@ -100,9 +100,14 @@ function quizFields(person: ParticipantRecord) {
 async function* participantRows() {
   for await (const p of exportParticipants()) {
     const s = p.payoutSummary;
+    const stop = quizStop(p.platform, p.quizResponses);
     yield {
       ...p,
       ...quizFields(p),
+      quizStatus: p.quizPassedAt ? "passed" : stop ? "return_requested" : "pending",
+      returnReason: stop ? "quiz_two_incorrect" : null,
+      returnQuestion: stop?.question,
+      returnRequestedAt: stop?.receivedAt,
       quizOrderRandomized: !!p.clientContext?.quizOrder,
       language: p.language ?? "en",
       viewportWidth: p.clientContext?.width,
@@ -110,7 +115,7 @@ async function* participantRows() {
       languageHistory: p.clientContext?.languages,
       displayCurrency: p.language === "ja" ? "JPY" : "USD",
       quizErrors: p.quizResponses?.filter(r => !r.correct).length,
-      basePay: p.basePay ?? s?.basePay,
+      basePay: s?.basePay ?? p.basePay,
       choiceBonus: p.choiceBonus ?? s?.choiceBonus,
       beliefBonus: p.beliefBonus ?? s?.beliefBonus,
       totalPay: p.totalPay ?? s?.totalPay,
@@ -262,8 +267,44 @@ async function* revisionRows() {
   }
 }
 
-export function downloadCsv(table: string, limit?: number) {
+// Validate the entire batch before returning any payment rows. USD only.
+async function prolificBonuses(studyId?: string) {
+  const error = (message: string, status = 409) =>
+    Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
+  if (!studyId || !/^[a-zA-Z0-9_-]{1,128}$/.test(studyId)) return error("Enter one Prolific Study ID.", 400);
+  const submissions = new Set<string>();
+  const participants = new Set<string>();
+  const lines = ["submission_id,bonus_amount"];
+  for await (const p of exportParticipants()) {
+    if (p.platform !== "prolific" || p.studyId !== studyId || !p.completedAt) continue;
+    const s = p.payoutSummary;
+    const id = p.sessionId?.trim();
+    const pid = p.externalId.trim().toLowerCase();
+    if (!s || !pid || !id || !/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(id) ||
+        submissions.has(id.toLowerCase()) || participants.has(pid)) {
+      return error("Missing or duplicate submission, participant or payout. Check participants.csv.");
+    }
+    submissions.add(id.toLowerCase());
+    participants.add(pid);
+    const amounts = [s.choiceBonus, s.beliefBonus, s.basePay, s.totalPay];
+    const [choice, belief, base, total] = amounts.map(v => Math.round(v * 100));
+    if (amounts.some(v => !Number.isFinite(v) || v < 0 || Math.round(v * 100) / 100 !== v) ||
+        choice + belief + base !== total || choice > 1200 || ![0, 100, 200].includes(belief)) {
+      return error("Inconsistent payout. Check participants.csv.");
+    }
+    if (choice + belief > 0) lines.push(id + "," + ((choice + belief) / 100).toFixed(2));
+  }
+  if (lines.length === 1) return error("No completed submissions with a positive bonus for this study.", 404);
+  return new Response(lines.join("\r\n") + "\r\n", { headers: {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": 'attachment; filename="prolific_bonus.csv"',
+    "Cache-Control": "no-store",
+  } });
+}
+
+export function downloadCsv(table: string, limit?: number, studyId?: string) {
   switch (table) {
+    case "prolific_bonus": return prolificBonuses(studyId);
     case "participants":
       return csv(table, participantRows(), [
         "id", "externalId", "platform", "language", "studyId", "sessionId", "beliefIncentiveArm", "stakeArm",
@@ -273,7 +314,7 @@ export function downloadCsv(table: string, limit?: number) {
         "choiceTrialSignalsCount", "choiceTrialStake", "choiceTrialSignalCostTotal",
         "choiceTrialDiscountFactor", "choiceTrialPrizeAtStop", ...bsrKeys,
         "studyVersion", "viewportWidth", "viewportHeight", "languageHistory", "displayCurrency",
-        "quizPassedAt", "quizErrors", "quizResponses", ...quizColumns, "quizOrderRandomized", ...randomizedColumns,
+        "quizPassedAt", "quizStatus", "returnReason", "returnQuestion", "returnRequestedAt", "quizErrors", "quizResponses", ...quizColumns, "quizOrderRandomized", ...randomizedColumns,
         "prngSeed", "trialSchedule", "payoutSummary",
       ]);
     case "trials":

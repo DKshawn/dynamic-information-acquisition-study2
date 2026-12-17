@@ -18,7 +18,7 @@ create table if not exists public.participants (
   completed_at timestamptz,
   choice_bonus_trial_index integer,
   belief_bonus_trial_index integer,
-  base_pay numeric(10, 2) not null default 2.00,
+  base_pay numeric(10, 2) not null default 3.00,
   choice_bonus numeric(10, 2),
   belief_bonus numeric(10, 2),
   total_pay numeric(10, 2),

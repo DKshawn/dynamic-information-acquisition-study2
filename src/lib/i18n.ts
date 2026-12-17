@@ -301,7 +301,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
     welcome: {
       eyebrow: "Decision-Making Research Study",
       durationPrefix: "Estimated duration:",
-      durationVal: "12–15 minutes",
+      durationVal: "15 minutes",
       basePayLabel: "Fixed base pay:",
       plusBonuses: "+ performance bonuses.",
       consentTitle: "Informed Consent",
@@ -626,7 +626,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
     welcome: {
       eyebrow: "意思決定に関する実験",
       durationPrefix: "所要時間の目安：",
-      durationVal: "約12〜15分",
+      durationVal: "約15分",
       basePayLabel: "固定参加報酬：",
       plusBonuses: "＋ 成果に応じた追加報酬",
       consentTitle: "実験参加への同意（インフォームド・コンセント）",
@@ -951,7 +951,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
     welcome: {
       eyebrow: "决策行为研究实验",
       durationPrefix: "预计耗时：",
-      durationVal: "约 12–15 分钟",
+      durationVal: "约 15 分钟",
       basePayLabel: "固定基础报酬：",
       plusBonuses: "+ 表现奖金。",
       consentTitle: "知情同意书",

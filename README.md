@@ -39,7 +39,15 @@ npm run dev
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY`
    - `ADMIN_TOKEN` (recommended before deploying publicly)
-3. When ready to connect Prolific, set `NEXT_PUBLIC_PROLIFIC_COMPLETION_URL` and pass `?PROLIFIC_PID={{%PROLIFIC_PID%}}&STUDY_ID={{%STUDY_ID%}}&SESSION_ID={{%SESSION_ID%}}` in Prolific's study URL.
+3. Reapply `supabase/balanced_enrollment.sql` for the updated base fee. Set the server variable `PROLIFIC_COMPLETION_URL` for a single study or `PROLIFIC_COMPLETION_URLS` to a JSON object mapping each study ID to its own Prolific redirect URL. The map takes precedence. Redeploy and verify the return button in Prolific preview before recruitment.
+
+## Prolific pilot
+
+- Set the fixed reward to USD 3 and the estimated duration to 15 minutes. For the English pilot use `?lang=en&PROLIFIC_PID={{%PROLIFIC_PID%}}&STUDY_ID={{%STUDY_ID%}}&SESSION_ID={{%SESSION_ID%}}`. Language is fixed at entry. The Japanese interface displays yen at 150 JPY per USD. The payout ledger stays in USD.
+- Local visual previews use `?preview=guide&PROLIFIC_PID=DEMO&lang=en&step=welcome` or `step=quiz`. They write no study records.
+- On Prolific the second incorrect answer to the same question ends the quiz. The participant log preserves the question and time. In participants.csv, `return_requested` records an instruction to return, not a confirmed platform return.
+- Reopen the same link in the original browser within 24 hours. Recovery needs browser storage and the original study, participant and submission IDs. The site uses a random local credential. Avoid sharing this browser profile.
+- In the admin CSV section, enter one study ID to download `prolific_bonus.csv`. It contains `submission_id,bonus_amount` in USD for positive settled bonuses only. Match submissions against the Prolific export and remove previews and any already paid rows. Copy only the data rows into Bulk bonus payment. This feature does not execute or track payments.
 
 ## Analysis exports
 

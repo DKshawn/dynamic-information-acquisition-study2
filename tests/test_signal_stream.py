@@ -201,6 +201,43 @@ class SignalStream(unittest.TestCase):
             t = self.post("trial/save", **payload)["nextTrial"]
         self.reject(400, "session/complete", participantId=self.pid)
 
+    def test_prolific_retry_limit_and_recovery(self):
+        entry = dict(platform="prolific", externalId="Pilot", studyId="A", sessionId="B", nonce=str(uuid4()))
+        session = self.post("session/start", **entry)
+        body = dict(participantId=session["participantId"], question="bag_mix")
+        for seq, option in enumerate([0, 2], 1):
+            answer = dict(**body, answer=session["quizOrder"]["bag_mix"].index(option), sequence=seq)
+            reply = self.post("session/quiz", **answer)
+            self.assertEqual(reply["stopped"], seq == 2)
+            self.assertEqual(reply, self.post("session/quiz", **answer))
+            self.assertEqual(self.post("session/start", **entry)["quizStopped"], seq == 2)
+        self.reject(409, "session/quiz", **body, answer=session["quizOrder"]["bag_mix"].index(1), sequence=3)
+        row, = self.export("participants")
+        self.assertEqual(row["quiz_status"], "return_requested")
+        self.assertEqual(row["return_question"], "bag_mix")
+        self.assertTrue(row["return_requested_at"])
+
+    def test_prolific_bonus(self):
+        for study in ["pilot", "other"]:
+            entry = dict(platform="prolific", externalId="example", studyId=study,
+                         sessionId=study+"-submission", nonce=str(uuid4()))
+            session = self.post("session/start", **entry)
+            self.entry, self.pid, self.orders = entry, session["participantId"], session["quizOrder"]
+            self.pass_quiz()
+            t = session["trial"]
+            winners = {(r["is_practice"] == "true", int(r["trial_index"])): r["true_state"]
+                       for r in self.export("trial_schedule") if r["participant_id"] == self.pid}
+            while t:
+                data = self.empty(t)
+                data["chosenCard"] = winners[t["isPractice"], t["trialIndex"]]
+                t = self.post("trial/save", **data)["nextTrial"]
+            payout = self.post("session/complete", participantId=self.pid)["payoutSummary"]
+            self.assertEqual(payout["basePay"], 3)
+            if study == "pilot":
+                expected = payout["choiceBonus"] + payout["beliefBonus"]
+        self.assertEqual(self.export("prolific_bonus&study_id=pilot"),
+                         [dict(submission_id="pilot-submission", bonus_amount=f"{expected:.2f}")])
+
     def test_sampling_continues_after_rounding_to_zero(self):
         session = self.start("long-sample")
         self.pass_quiz()
@@ -292,7 +329,7 @@ class SignalStream(unittest.TestCase):
         self.assertEqual(payout["choiceTrialDiscountFactor"], .978)
         self.assertIsNone(payout["choiceTrialSignalCostTotal"])
         self.assertEqual(payout["choiceBonus"], payout["choiceTrialPrizeAtStop"] if payout["choiceTrialCorrect"] else 0)
-        self.assertEqual(round(2 + payout["choiceBonus"] + payout["beliefBonus"], 2), payout["totalPay"])
+        self.assertEqual(round(3 + payout["choiceBonus"] + payout["beliefBonus"], 2), payout["totalPay"])
         if session["beliefIncentiveArm"] == "incentivized":
             self.assertNotEqual(payout["choiceTrialIndex"], payout["beliefTrialIndex"])
             self.assertEqual(payout["beliefBonus"], 2 if payout["bsrRandomDraw"] < payout["bsrScore"] else 0)

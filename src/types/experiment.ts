@@ -181,6 +181,7 @@ export interface PayoutSummary {
 }
 
 export interface ParticipantRecord {
+  basePay?: number;
   id: string;
   externalId: string;
   platform: PlatformSource;
@@ -192,7 +193,7 @@ export interface ParticipantRecord {
   prngSeed: string;
   trialSchedule: PlannedTrial[];
   studyVersion?: string;
-  clientContext?: Viewport & { languages: ExperimentLanguage[]; quizOrder?: QuizOrder };
+  clientContext?: Viewport & { basePay?: number; languages: ExperimentLanguage[]; quizOrder?: QuizOrder };
   quizResponses?: QuizResponse[];
   quizPassedAt?: string | null;
   quizAttempts: number;

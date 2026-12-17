@@ -5,6 +5,17 @@ export const quizKey = {
   bag_mix: 1, replacement: 0, q2: 2, prize_drop: 0, q4: 1, slider_meaning: 1,
 } as const;
 
+// The quiz log is saved atomically with its revision, including the terminal answer.
+export function quizStop(platform: ParticipantRecord["platform"], responses: ParticipantRecord["quizResponses"]) {
+  if (platform !== "prolific") return;
+  const wrong = new Set<string>();
+  for (const r of responses ?? []) {
+    if (r.correct) continue;
+    if (wrong.has(r.question)) return r;
+    wrong.add(r.question);
+  }
+}
+
 // Each permutation maps the displayed positions to the original translation indices.
 const permutations = [
   [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],

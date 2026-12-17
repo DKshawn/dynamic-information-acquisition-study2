@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { EXPERIMENT_CONFIG } from "@/config/experiment";
+import { pilotCopy } from "@/lib/pilot-copy";
 import { formatMoney, Lang, TRANSLATIONS } from "@/lib/i18n";
 import { PayoutSummary, PlatformSource } from "@/types/experiment";
 
@@ -11,6 +11,7 @@ interface CompletionSummaryProps {
   externalId: string;
   platform: PlatformSource;
   payout: PayoutSummary;
+  completionUrl?: string;
 }
 
 export default function CompletionSummary({
@@ -18,13 +19,10 @@ export default function CompletionSummary({
   participantId,
   externalId,
   platform,
-  payout,
+  payout, completionUrl,
 }: CompletionSummaryProps) {
   const t = TRANSLATIONS[lang].completion;
-  const completionUrl = EXPERIMENT_CONFIG.prolificCompletionUrl;
-  const showProlificButton =
-    Boolean(completionUrl) &&
-    (platform === "prolific" || EXPERIMENT_CONFIG.platformMode === "prolific");
+  const showProlificButton = platform === "prolific" && completionUrl;
 
   return (
     <div className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white p-8 shadow-sm space-y-6">
@@ -100,6 +98,7 @@ export default function CompletionSummary({
 
       {showProlificButton ? (
         <div className="pt-2 text-center">
+          <p className="mb-3 text-slate-700">{pilotCopy[lang].saved}</p>
           <a
             href={completionUrl}
             className="inline-block rounded-xl bg-emerald-600 px-6 py-3.5 text-base font-bold text-white hover:bg-emerald-700"
@@ -109,7 +108,7 @@ export default function CompletionSummary({
         </div>
       ) : (
         <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-center text-base text-blue-950">
-          {t.savedNote(participantId.slice(0, 8))}
+          {platform === "prolific" ? pilotCopy[lang].missing : t.savedNote(participantId.slice(0, 8))}
         </div>
       )}
     </div>
