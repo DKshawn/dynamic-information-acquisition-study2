@@ -16,7 +16,7 @@ import {
   PlatformSource,
 } from "@/types/experiment";
 import InstructionWalkthrough from "@/components/InstructionWalkthrough";
-import TrialRunner, { type ScheduledRound } from "@/components/TrialRunner";
+import TrialRunner, { SavingChoice, type ScheduledRound } from "@/components/TrialRunner";
 import CompletionSummary from "@/components/CompletionSummary";
 
 type Phase =
@@ -286,6 +286,10 @@ function ExperimentContent() {
     window.scrollTo(0, 0);
     transitionHeading.current?.focus({ preventScroll: true });
   }, [phase]);
+
+  if (previewGuide && searchParams.get("step") === "saving") {
+    return <SavingChoice lang={lang} />;
+  }
 
   const inRound = phase === "practice" || phase === "main";
   const currentBlock = phase === "practice" ? practiceTrials : mainTrials;

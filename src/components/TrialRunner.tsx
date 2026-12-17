@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { LoaderCircle } from "lucide-react";
 import { studyCopy } from "@/lib/study-copy";
 import { cached, journalKey, pendingKey, postJson, remember, type Pending } from "@/lib/client-session";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
@@ -332,6 +333,21 @@ interface FeedbackState {
   chosenCard: CardOption;
   isCorrect: boolean;
   choiceNetPayoff: number;
+}
+
+export function SavingChoice({ lang }: { lang: Lang }) {
+  const copy = studyCopy[lang];
+  return (
+    <div lang={lang} className="fixed inset-0 z-50 grid place-items-center bg-slate-100 px-5 text-center">
+      <section role="status" className="rounded-2xl border border-slate-200 bg-white px-7 py-6 shadow-sm">
+        <h3 className="flex items-center justify-center gap-2 text-lg font-semibold text-slate-900">
+          <LoaderCircle aria-hidden="true" className="size-5 text-indigo-600 motion-safe:animate-spin" />
+          {copy.saving}
+        </h3>
+        <p className="mt-2 text-sm leading-6 text-slate-600">{copy.savingHint}</p>
+      </section>
+    </div>
+  );
 }
 
 export default function TrialRunner({
@@ -701,7 +717,8 @@ export default function TrialRunner({
 
   return (
     <div className={`trial-board mx-auto tabular-nums ${hasRail ? "max-w-[1256px]" : "max-w-[1104px]"}`}>
-      {(paused || (!canFit && hasStarted && !feedback) || ((errorMsg || submitting) && hasStarted)) && (
+      {submitting && hasStarted ? <SavingChoice lang={lang} /> :
+        (paused || (!canFit && hasStarted && !feedback) || (errorMsg && hasStarted)) && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-100 px-5 text-center">
           <section className="max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
             <h3 role="status" className="text-lg font-bold">
