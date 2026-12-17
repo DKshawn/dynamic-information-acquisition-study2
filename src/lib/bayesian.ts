@@ -1,7 +1,7 @@
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
 import {
   CardOption,
-  CommittedRevision,
+  CommittedRevision, BsrTarget, SavedTrialRecord,
   ObservedSignalEvent,
   PlannedTrial,
   StakeArm,
@@ -79,6 +79,34 @@ export function isBsrWin(draw: number, score: number): boolean {
   return draw < score;
 }
 
+// Independent Bernoulli draws, starting at step one. No cap or clock dependence.
+export function drawBsrTarget(randomInt: (limit: number) => number): BsrTarget {
+  const percent = EXPERIMENT_CONFIG.bsrStepPercent;
+  let step = 1;
+  while (randomInt(100) >= percent) step++;
+  return { bsrStepProbability: percent / 100, bsrTargetStep: step };
+}
+
+export function evaluateBsrStep(
+  trial: Pick<SavedTrialRecord, "signalsObservedCount" | "committedRevisions" | "priorB">,
+  target: BsrTarget
+) {
+  const n = trial.signalsObservedCount;
+  const step = Math.min(n, target.bsrTargetStep);
+  // Click order resolves ties even when both sides of an arrival share a timestamp.
+  let revision: CommittedRevision | undefined;
+  for (const r of trial.committedRevisions) {
+    if (r.signalStep > step) break;
+    revision = r;
+  }
+  return {
+    ...target, bsrMethod: "geometric_signal" as const,
+    bsrObservedCount: n, bsrEvalStep: step, bsrUsedFallback: n < target.bsrTargetStep,
+    bsrReportStep: revision?.signalStep ?? null, bsrReportTimeMs: revision?.tMs ?? null,
+    beliefReportAtEval: revision?.value ?? trial.priorB,
+  };
+}
+
 /**
  * Find the active slider report at evaluation instant t* in [0, stoppingTimeMs].
  */
@@ -99,7 +127,7 @@ export function getReportAtTime(
 }
 
 /**
- * Build the 3 practice trials + 24 randomized condition-matched main trials
+ * Build the 3 practice trials + 36 randomized condition-matched main trials
  * without the server's initial signal buffers. Local previews simulate signals on demand.
  */
 export function generateTrialPlan(seedStr: string, stakeArm: StakeArm): PlannedTrial[] {
@@ -109,12 +137,12 @@ export function generateTrialPlan(seedStr: string, stakeArm: StakeArm): PlannedT
 
   // Practice trials (cover all 3 supply regimes: fast, slow, self_paced)
   const practiceDefs: Array<{
-    priorStrength: 0.5 | 0.8;
+    priorStrength: PlannedTrial["priorStrength"];
     supplyMode: SupplyMode;
     stakeLevel: StakeLevel;
   }> = [
     { priorStrength: 0.5, supplyMode: "fast", stakeLevel: "low" },
-    { priorStrength: 0.8, supplyMode: "slow", stakeLevel: "high" },
+    { priorStrength: 0.7, supplyMode: "slow", stakeLevel: "high" },
     { priorStrength: 0.8, supplyMode: "self_paced", stakeLevel: "low" },
   ];
 
@@ -150,24 +178,26 @@ export function generateTrialPlan(seedStr: string, stakeArm: StakeArm): PlannedT
     };
   });
 
-  // Main trials: 2 priors x 3 supply modes x 2 stakes = 12 base conditions,
+  // Main trials: 3 priors x 3 supply modes x 2 stakes = 18 base conditions,
   // repeated twice (repSet 1 & 2) with condition-matched pairing and fully randomized order.
   const supplyList: SupplyMode[] = ["fast", "slow", "self_paced"];
   const stakeList: StakeLevel[] = ["low", "high"];
-  const priorList: Array<0.5 | 0.8> = [0.5, 0.8];
+  const priorList = EXPERIMENT_CONFIG.priorStrengths;
 
   // Within each mode × stake pair, randomly choose the first direction
   // and reverse it in the matched repetition before shuffling all trials.
   const firstDirection = new Map<number, CardOption>();
   const mainTrialsRaw: PlannedTrial[] = [];
   for (const repSet of [1, 2] as const) {
-    let condNum = 0;
     for (const priorStrength of priorList) {
+      // Keep C01–06 (50%) and C07–12 (80%) stable in historical exports.
+      const offsets = { 0.5: 0, 0.8: 6, 0.7: 12 };
+      let condNum = offsets[priorStrength];
       for (const supplyMode of supplyList) {
         for (const stakeLevel of stakeList) {
           condNum++;
           let favoredCard: CardOption | "none" = "none";
-          if (priorStrength === 0.8) {
+          if (priorStrength !== 0.5) {
             if (repSet === 1) {
               favoredCard = rng() < 0.5 ? "A" : "B";
               firstDirection.set(condNum, favoredCard);

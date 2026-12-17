@@ -3,7 +3,7 @@ import { completionLink } from "@/lib/prolific";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
 import { quizStop } from "@/lib/session";
 import crypto from "crypto";
-import { generateTrialPlan } from "@/lib/bayesian";
+import { drawBsrTarget, generateTrialPlan } from "@/lib/bayesian";
 import { parseLang } from "@/lib/i18n";
 import { isUuid } from "@/lib/trial-events";
 import { signalBatch } from "@/lib/signal-stream";
@@ -75,6 +75,7 @@ export async function POST(req: NextRequest) {
         language: person.language, storageMode: isSupabaseConfigured() ? "supabase" : "local_preview",
         practiceCount: schedule.filter(t => t.isPractice).length,
         mainCount: schedule.filter(t => !t.isPractice).length,
+        legacyBsr: !person.clientContext?.bsrTarget,
         quizOrder: person.clientContext?.quizOrder ?? fixedQuizOrder,
         quizPassed: !!person.quizPassedAt, responses: person.quizResponses ?? [],
         quizStopped: !!quizStop(person.platform, person.quizResponses),
@@ -88,6 +89,7 @@ export async function POST(req: NextRequest) {
     const languages = Array.isArray(body.languages)
       ? body.languages.filter((v: unknown) => v === "en" || v === "zh" || v === "ja").slice(-100) : [];
     const context = { basePay: EXPERIMENT_CONFIG.basePay, width: size(body.width), height: size(body.height), languages,
+      bsrTarget: drawBsrTarget(limit => crypto.randomInt(limit)),
       quizOrder: makeQuizOrder(limit => crypto.randomInt(limit)) };
 
     const prngSeed = `${participantId}-${crypto.randomBytes(6).toString("hex")}`;

@@ -3,15 +3,15 @@
 Next.js (TypeScript) + Supabase web implementation of the simplified two-state, two-action sequential learning & belief-revision experiment.
 
 ## Design Highlights
-- **Two possible winners**: Prior strength is 50% or 80%, with the favored card randomized. Each signal independently matches the winner with probability 70%. There is no signal-count limit. Participants may choose before seeing a signal.
+- **Two possible winners**: Prior strength is 50%, 70% or 80%, with the favored card randomized. Each signal independently matches the winner with probability 70%. There is no signal-count limit. Participants may choose before seeing a signal.
 - **Choice bonus**: Select one main round at random. An incorrect choice earns zero. A correct choice earns `W * 0.978 ** n` dollars for `n` displayed signals. Each signal reduces the remaining prize by 2.2%. Time and probability clicks alone leave it unchanged. Compute from the starting prize and round once to cents. A very long trial can round to zero and still continue. The fixed participation fee and forecast award are separate.
 - **Balanced enrollment**. Cross the prize menu (`lower` $3/$6 or `higher` $6/$12) with the forecast incentive. Within each study ID and version, assign each new registration to a least-populated cell, breaking ties randomly. This produces shuffled blocks of four from an empty cohort. Existing assignments count, including dropouts. Completion counts can differ. Missing study IDs share one cohort.
-- **Within-subject factorial design (24 main trials + 3 practice)**:
-  - Prior strength: `0.50`, `0.80`
+- **Within-subject factorial design (36 main trials + 3 practice)**:
+  - Prior strength: `0.50`, `0.70`, `0.80`
   - Supply mode: `fast` (`1.0s`), `slow` (`4.0s`), `self_paced`
   - Stake level: `low` or `high` within the assigned menu
-  - 2 condition-matched repetitions (`rep_set` 1 & 2), fully randomized order per participant. Each mode × stake pair has one A-favored and one B-favored strong prior in random order (6 each overall).
-- **Forecast treatment**: `incentivized` (decoupled BSR belief bonus on a separate random trial & random instant $t^*$) vs `no_incentive` (flat completion bonus).
+  - 2 condition-matched repetitions (`rep_set` 1 & 2), fully randomized order per participant. For each mode × stake pair, include two 50/50 rounds and both directions of 70/30 and 80/20. Each strength occurs 12 times. The three practice rounds cover 50%, 70% and 80% in order. C01–06 retain 50%, C07–12 retain 80%, and C13–18 add 70%. Use `planned_main_rounds` in participants, trials and trial_schedule exports to distinguish 36-round schedules from existing 24-round sessions.
+- **Forecast treatment**: `incentivized` (decoupled BSR belief bonus on a separate random trial with a preselected signal number) vs `no_incentive` (flat completion bonus).
 - **UI & Logging**: Starting probabilities, one history of numbered signals and the signal accuracy, click-to-set probability bar initialized at the trial's prior (no 0/100 auto-submit), independent `Stop & Choose Card A / B` buttons, millisecond `performance.now()` timestamps.
 
 ### Signal stream
@@ -31,7 +31,7 @@ npm run dev
 - Open `http://localhost:3000/admin` with `ADMIN_TOKEN` to inspect data and download CSV files.
 - Test specific arm locally: `http://localhost:3000/?arm=incentivized` or `?arm=no_incentive`
 - In development only, use `?stakes=lower` or `?stakes=higher` to fix a menu. Production ignores both treatment overrides.
-- In development, `?preview=guide&stakes=higher&lang=ja` starts at the instructions. Pass the quiz to try all 3 practice and 24 main rounds in memory. The preview creates no participant, saves no data and ends without a payout.
+- In development, `?preview=guide&stakes=higher&lang=ja` starts at the instructions. Pass the quiz to try all 3 practice and 36 main rounds in memory. The preview creates no participant, saves no data and ends without a payout.
 
 ## Connecting Supabase (Before Vercel Deployment)
 1. Use `supabase/schema.sql` for a new database or `supabase/study2_upgrade.sql` for an existing three-table deployment. The transactional upgrade retains old sessions and allows zh, en and ja. The identity index only applies to the new study version. **Before deploying the balanced start route**, also run `supabase/balanced_enrollment.sql` once on new and existing databases. It adds the service-only enrollment function and count index. Missing RPC support blocks new registrations to prevent unbalanced fallback.
@@ -43,7 +43,7 @@ npm run dev
 
 ## Prolific pilot
 
-- Set the fixed reward to USD 3 and the estimated duration to 15 minutes. For the English pilot use `?lang=en&PROLIFIC_PID={{%PROLIFIC_PID%}}&STUDY_ID={{%STUDY_ID%}}&SESSION_ID={{%SESSION_ID%}}`. Language is fixed at entry. The Japanese interface displays yen at 150 JPY per USD. The payout ledger stays in USD.
+- Set the fixed reward to USD 3 and the provisional estimated duration to 18 minutes (reassess after the pilot). For the English pilot use `?lang=en&PROLIFIC_PID={{%PROLIFIC_PID%}}&STUDY_ID={{%STUDY_ID%}}&SESSION_ID={{%SESSION_ID%}}`. Language is fixed at entry. The Japanese interface displays yen at 150 JPY per USD. The payout ledger stays in USD.
 - Local visual previews use `?preview=guide&PROLIFIC_PID=DEMO&lang=en&step=welcome` or `step=quiz`. They write no study records.
 - On Prolific the second incorrect answer to the same question ends the quiz. The participant log preserves the question and time. In participants.csv, `return_requested` records an instruction to return, not a confirmed platform return.
 - Reopen the same link in the original browser within 24 hours. Recovery needs browser storage and the original study, participant and submission IDs. The site uses a random local credential. Avoid sharing this browser profile.
@@ -90,8 +90,19 @@ each slider action. The local preview can have blank database-generated IDs.
 - Use `choice_trial_index` and `belief_trial_index` with **main rounds only**.
   The database columns `choice_bonus_trial_index` and `belief_bonus_trial_index`
   are also exported. The `choice_trial_*` fields describe the selected card choice.
-- On the selected belief round, start with `prior_b` and apply committed revisions in
-  sequence through `t_ms <= belief_eval_time_ms`. The result is
+- For new sessions the server privately draws a one-based signal number at enrollment
+  (stored as `client_context.bsrTarget`). Only the incentivized arm uses it.
+  The normal payout JSON and both participant and selected trial CSV rows include
+  `bsr_method=geometric_signal`, `bsr_step_probability` (p = 0.30) and
+  `bsr_target_step` (K with probability p(1-p)^(K-1)). There is no upper cutoff.
+  Check `bsr_eval_step = min(bsr_target_step, bsr_observed_count)`.
+  `bsr_used_fallback` is true when K exceeds the count, including zero signals.
+  Starting at `prior_b`, apply committed revisions in order through
+  `signal_step <= bsr_eval_step`, including ties in milliseconds. The last
+  change is identified by `bsr_report_step` and `bsr_report_time_ms` (blank
+  if the initial position still applies without a revision). The time field
+  `belief_eval_time_ms` applies only to legacy `uniform_time` sessions,
+  where the filter is `t_ms <= belief_eval_time_ms`. The result is
   `belief_report_at_eval` (probability of B). For `y = 1` if `belief_trial_true_state`
   is B and 0 otherwise, `bsr_score` is `1 - (belief_report_at_eval - y)^2` rounded
   to four decimals. The draw ranges from 0.0000 to 0.9999 in steps of 0.0001.

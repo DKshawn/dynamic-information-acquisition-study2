@@ -10,7 +10,7 @@ import type { listInspectorData } from "@/lib/storage";
 type ExportPayload = Awaited<ReturnType<typeof listInspectorData>>;
 
 const csvFiles = [
-  ["participants", "Assignment, quiz answers, viewport, BSR time, report, score and draw"],
+  ["participants", "Assignment, quiz answers, viewport, BSR sampling rule, target, fallback, report, score and draw"],
   ["trials", "Saved rounds, conditions, choices and bonus selections"],
   ["trial_events", "Signals, clicks, pauses and saves, including unfinished attempts"],
   ["trial_schedule", "All assigned rounds, including rounds never started"],

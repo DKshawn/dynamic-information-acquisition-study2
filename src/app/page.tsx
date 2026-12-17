@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { EXPERIMENT_CONFIG } from "@/config/experiment";
+import { EXPERIMENT_CONFIG, MAIN_ROUNDS } from "@/config/experiment";
 import { makeQuizOrder, fixedQuizOrder } from "@/lib/session";
 import { studyCopy } from "@/lib/study-copy";
 import { pilotCopy } from "@/lib/pilot-copy";
@@ -53,6 +53,7 @@ function ExperimentContent() {
     : "direct";
 
   const [lang, setLang] = useState<Lang>(parseLang(urlLang));
+  const [legacyBsr, setLegacyBsr] = useState(false);
   const [phase, setPhase] = useState<Phase>(previewGuide && searchParams.get("step") !== "welcome" ? "instructions" : "welcome");
   const [externalId, setExternalId] = useState<string>(
     prolificPid || urlPid || ""
@@ -79,7 +80,7 @@ function ExperimentContent() {
     null
   );
   const [completing, setCompleting] = useState(false);
-  const [counts, setCounts] = useState({ practice: 3, main: 24 });
+  const [counts, setCounts] = useState({ practice: EXPERIMENT_CONFIG.practiceTrialsCount, main: MAIN_ROUNDS });
   const [quizOrder, setQuizOrder] = useState(fixedQuizOrder);
   const [responses, setResponses] = useState<QuizResponse[]>([]);
   const langs = useRef<Lang[]>([]);
@@ -186,6 +187,7 @@ function ExperimentContent() {
       }
       if (!res.ok) throw Error();
       const data = await res.json();
+      setLegacyBsr(data.legacyBsr === true);
       const id: string = data.participantId;
       if (prolific) persistParticipant(id);
       setLang(data.language);
@@ -292,6 +294,10 @@ function ExperimentContent() {
   }
 
   if (previewGuide && searchParams.get("step") === "completion") {
+    const inc = beliefIncentiveArm === "incentivized";
+    const early = searchParams.get("fallback") === "1";
+    const won = searchParams.get("won") !== "0";
+    const bonus = inc ? (won ? EXPERIMENT_CONFIG.beliefBonusAmount : 0) : EXPERIMENT_CONFIG.noIncentiveFlatBonus;
     return (
       <main lang={lang} className="min-h-screen px-4 py-6">
         <p className="mb-3 text-center text-sm font-semibold text-indigo-700">{t.instructions.preview}</p>
@@ -300,9 +306,11 @@ function ExperimentContent() {
             basePay: EXPERIMENT_CONFIG.basePay, choiceTrialIndex: 10, choiceTrialChosenCard: "A",
             choiceTrialTrueState: "A", choiceTrialCorrect: true, choiceTrialSignalsCount: 0,
             choiceTrialStake: 6, choiceTrialSignalCostTotal: null, choiceBonus: 6,
-            beliefIncentiveArm: "no_incentive", beliefTrialIndex: null, beliefEvalTimeMs: null,
-            beliefReportAtEval: null, beliefTrialTrueState: null, bsrScore: null, bsrRandomDraw: null,
-            beliefBonus: 1, totalPay: EXPERIMENT_CONFIG.basePay + 7,
+            beliefIncentiveArm, beliefTrialIndex: inc ? 4 : null, beliefEvalTimeMs: null,
+            bsrTargetStep: inc ? 3 : undefined, bsrUsedFallback: inc && early,
+            beliefReportAtEval: inc ? 0.7 : null, beliefTrialTrueState: inc ? "B" : null,
+            bsrScore: inc ? 0.91 : null, bsrRandomDraw: inc ? (won ? 0.42 : 0.95) : null,
+            beliefBonus: bonus, totalPay: EXPERIMENT_CONFIG.basePay + 6 + bonus,
           }}
         />
       </main>
@@ -381,6 +389,7 @@ function ExperimentContent() {
             <h2 className="text-lg font-bold text-slate-900">
               {t.welcome.consentTitle}
             </h2>
+            <p className="font-semibold">{t.instructions.rounds(counts.practice, counts.main)}</p>
             <p>{t.welcome.consentP1}</p>
             <p>{t.welcome.consentP2}</p>
             <p>
@@ -445,6 +454,8 @@ function ExperimentContent() {
           stakeArm={practiceTrials[0]?.trial.stakeArm ?? "lower"}
           quizOrder={quizOrder}
           prolific={prolific}
+          legacyBsr={legacyBsr}
+          previewBonus={previewGuide && searchParams.get("step") === "bonus"}
           previewQuiz={previewGuide && searchParams.get("step") === "quiz"}
           onStop={() => setPhase("returned")}
           initial={responses}

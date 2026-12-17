@@ -155,6 +155,8 @@ class Exports(unittest.TestCase):
         p, control, pending, zero = self.read("participants")
         self.assertEqual(p["external_id"], TABLES["participants"][0]["external_id"])
         self.assertEqual(control["external_id"], "'=example")
+        self.assertEqual(p["bsr_method"], "uniform_time")
+        self.assertEqual(p["bsr_target_step"], "")
         self.assertEqual(p["choice_trial_correct"], "false")
         self.assertEqual(p["choice_trial_signal_cost_total"], "0")
         self.assertEqual(json.loads(p["payout_summary"]), TABLES["participants"][0]["payout_summary"])

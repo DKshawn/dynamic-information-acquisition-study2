@@ -1,3 +1,5 @@
+import type { PriorStrength } from "@/config/experiment";
+
 export type CardOption = "A" | "B";
 export type SupplyMode = "fast" | "slow" | "self_paced";
 export type StakeLevel = "low" | "high";
@@ -11,9 +13,9 @@ export interface PlannedTrial {
   isPractice: boolean;
   conditionId: string;
   repSet: 1 | 2;
-  priorStrength: 0.5 | 0.8;
+  priorStrength: PriorStrength;
   favoredCard: "A" | "B" | "none";
-  priorB: number; // 0.20, 0.50, or 0.80
+  priorB: number; // 0.20, 0.30, 0.50, 0.70, or 0.80
   signalDiagnosticity: number; // 0.70
   supplyMode: SupplyMode;
   refreshIntervalMs: number | null;
@@ -157,7 +159,18 @@ export interface SavedTrialRecord {
   createdAt: string;
 }
 
-export interface PayoutSummary {
+export interface BsrTarget {
+  bsrStepProbability: number;
+  bsrTargetStep: number;
+}
+
+export interface PayoutSummary extends Partial<BsrTarget> {
+  bsrMethod?: "geometric_signal" | "uniform_time";
+  bsrObservedCount?: number;
+  bsrEvalStep?: number;
+  bsrUsedFallback?: boolean;
+  bsrReportStep?: number | null;
+  bsrReportTimeMs?: number | null;
   basePay: number;
   choiceTrialIndex: number;
   choiceTrialChosenCard: CardOption;
@@ -193,7 +206,7 @@ export interface ParticipantRecord {
   prngSeed: string;
   trialSchedule: PlannedTrial[];
   studyVersion?: string;
-  clientContext?: Viewport & { basePay?: number; languages: ExperimentLanguage[]; quizOrder?: QuizOrder };
+  clientContext?: Viewport & { basePay?: number; languages: ExperimentLanguage[]; quizOrder?: QuizOrder; bsrTarget?: BsrTarget };
   quizResponses?: QuizResponse[];
   quizPassedAt?: string | null;
   quizAttempts: number;

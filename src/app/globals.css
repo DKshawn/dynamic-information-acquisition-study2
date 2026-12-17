@@ -285,6 +285,9 @@ input[type="range"].belief-slider::-moz-range-thumb:active {
   background: white;
   box-shadow: 0 12px 32px rgb(15 23 42 / .18);
 }
+.guide-tip[data-focus="forecast-bonus"]:has(details) {
+  width: min(540px, calc(100% - 20px));
+}
 .guide-tip[data-focus="signals"], .guide-tip[data-focus="signals-switch"] {
   width: min(524px, calc(100% - 20px));
   padding-block: 12px;

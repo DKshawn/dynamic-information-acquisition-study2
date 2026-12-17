@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Eye } from "lucide-react";
-import { EXPERIMENT_CONFIG } from "@/config/experiment";
+import { EXPERIMENT_CONFIG, MAIN_ROUNDS } from "@/config/experiment";
 import { Lang, TRANSLATIONS } from "@/lib/i18n";
 import type { BeliefIncentiveArm, ClientTrial, StakeArm } from "@/types/experiment";
 import { RoundGuide } from "./InstructionDemos";
@@ -20,6 +20,8 @@ interface InstructionWalkthroughProps {
   initial?: QuizResponse[];
   prolific: boolean;
   previewQuiz?: boolean;
+  previewBonus?: boolean;
+  legacyBsr?: boolean;
   onStop: () => void;
   onAnswer: (question: string, answer: number, sequence: number) => Promise<boolean | undefined>;
   onComplete: () => void;
@@ -72,7 +74,7 @@ function QuestionScreenPreview({
         lang={lang}
         beliefIncentiveArm={beliefIncentiveArm}
         trial={trial}
-        totalInBlock={24}
+        totalInBlock={MAIN_ROUNDS}
         onTrialFinished={() => {}}
         snapshot={snapshot}
       />
@@ -83,7 +85,7 @@ function QuestionScreenPreview({
 const primary = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-indigo-700 px-5 text-sm font-bold text-white shadow-xs hover:bg-indigo-800 disabled:opacity-60";
 
 export default function InstructionWalkthrough({
-  lang, beliefIncentiveArm, stakeArm, quizOrder, initial = [], onAnswer, onComplete, prolific, onStop, previewQuiz,
+  lang, beliefIncentiveArm, stakeArm, quizOrder, initial = [], onAnswer, onComplete, prolific, onStop, previewQuiz, previewBonus, legacyBsr,
 }: InstructionWalkthroughProps) {
   const t = TRANSLATIONS[lang].instructions;
   const copy = studyCopy[lang];
@@ -92,7 +94,7 @@ export default function InstructionWalkthrough({
     id, item: t.questions[id], correct: quizOrder[id].indexOf(quizKey[id]),
   }));
   const restored = Object.fromEntries(initial.map(r => [r.question, r.displayPosition ?? r.answer]));
-  const [step, setStep] = useState(initial.length || previewQuiz ? 3 : 0);
+  const [step, setStep] = useState(initial.length || previewQuiz ? 3 : previewBonus ? 1 : 0);
   const [quizIndex, setQuizIndex] = useState(Math.max(0, questions.findIndex(q => restored[q.id] !== q.correct)));
   const [answers, setAnswers] = useState<Answers>(restored);
   const [checked, setChecked] = useState<Answers>(restored);
@@ -168,7 +170,7 @@ export default function InstructionWalkthrough({
         </ol>
 
         {step < 3 ? (
-          <RoundGuide lang={lang} stakeArm={stakeArm} beliefIncentiveArm={beliefIncentiveArm}
+          <RoundGuide legacyBsr={legacyBsr} previewBonus={previewBonus} lang={lang} stakeArm={stakeArm} beliefIncentiveArm={beliefIncentiveArm}
             stage={step === 0 ? "intro" : step === 1 ? "tour" : "demo"} onStep={setStep} />
         ) : (
           <>

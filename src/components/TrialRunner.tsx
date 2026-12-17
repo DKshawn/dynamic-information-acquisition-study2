@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { studyCopy } from "@/lib/study-copy";
 import { cached, journalKey, pendingKey, postJson, remember, type Pending } from "@/lib/client-session";
-import { EXPERIMENT_CONFIG } from "@/config/experiment";
+import { DECKS, EXPERIMENT_CONFIG } from "@/config/experiment";
 import { formatMoney, Lang, TRANSLATIONS } from "@/lib/i18n";
 import SignalPanel from "./SignalPanel";
 import { CardFace, DeckPips } from "./SignalSource";
@@ -58,7 +58,7 @@ interface DemoRound {
   onStart: () => void;
   onResult: () => void;
   onReplay: () => void;
-  onChangePriorB?: (priorB: 0.2 | 0.5 | 0.8) => void;
+  onChangePriorB?: (priorB: number) => void;
   onChangeMode?: (mode: SupplyMode) => void;
 }
 
@@ -690,7 +690,6 @@ export default function TrialRunner({
   const signalAccuracy = `${Math.round(trial.signalDiagnosticity * 100)}%`;
   const priorBPct = Math.round(trial.priorB * 100);
   const displayPercent = sliderPercent;
-  const deckOptions: readonly (0.2 | 0.5 | 0.8)[] = [0.2, 0.5, 0.8];
   const modeOptions: readonly SupplyMode[] = ["fast", "slow", "self_paced"];
   const onChangePriorB = feedback ? undefined : demo?.onChangePriorB;
   const onChangeMode = feedback ? undefined : demo?.onChangeMode;
@@ -774,8 +773,7 @@ export default function TrialRunner({
                 {t.railFixedHint}
               </p>
             )}
-            {deckOptions.map((optPriorB) => {
-              const optCountA = Math.round((1 - optPriorB) * 10);
+            {DECKS.map(({ priorB: optPriorB, countA: optCountA }) => {
               const isActive = Math.abs(trial.priorB - optPriorB) < 0.01;
               const cls = railOptionClass(isActive, Boolean(onChangePriorB));
               return onChangePriorB ? (

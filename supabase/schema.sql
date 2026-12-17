@@ -36,9 +36,9 @@ create table if not exists public.trials (
   is_practice boolean not null default false,
   condition_id text not null,
   rep_set integer not null, -- 1 or 2 (condition-matched sets)
-  prior_strength numeric(4, 2) not null, -- 0.50 or 0.80
+  prior_strength numeric(4, 2) not null, -- 0.50, 0.70 or 0.80
   favored_card text not null check (favored_card in ('A', 'B', 'none')),
-  prior_b numeric(4, 2) not null, -- 0.20, 0.50, or 0.80
+  prior_b numeric(4, 2) not null, -- 0.20, 0.30, 0.50, 0.70, or 0.80
   signal_diagnosticity numeric(4, 2) not null default 0.70,
   supply_mode text not null check (supply_mode in ('fast', 'slow', 'self_paced')),
   refresh_interval_ms integer, -- 1000, 4000, or null for self_paced

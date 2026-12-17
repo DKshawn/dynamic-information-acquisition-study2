@@ -1,13 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, Check, EyeOff, RotateCcw } from "lucide-react";
-import { EXPERIMENT_CONFIG } from "@/config/experiment";
+import { DECKS } from "@/config/experiment";
 import { TRANSLATIONS, type Lang } from "@/lib/i18n";
 import type { CardOption } from "@/types/experiment";
 import SignalDraw, { type AnimationStage } from "./SignalDraw";
 
-const [even, strong] = EXPERIMENT_CONFIG.priorStrengths;
-const favored = Math.round(10 * strong);
-const chances = [favored, Math.round(10 * even), 10 - favored];
 
 export type DrawExample = { countA: number; draws: CardOption[] };
 
@@ -68,7 +65,7 @@ export function DeckPips({ countA, className = "mt-1.5" }: { countA: number; cla
   );
 }
 
-export function ThreeDecksVisual({
+export function DecksVisual({
   lang,
   selectedCountA,
   onSelectDeck,
@@ -81,17 +78,17 @@ export function ThreeDecksVisual({
   const s = TRANSLATIONS[lang].instructions.source;
 
   return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-      {chances.map((n, index) => {
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+      {DECKS.map(({ countA: n }, index) => {
         const isSelected = selectedCountA === n;
         const inner = (
           <>
             <div className="flex items-center justify-between gap-1.5">
-              <span className="text-xs font-extrabold text-slate-800 sm:text-sm">
+              <span className="whitespace-nowrap text-xs font-extrabold text-slate-800 xl:text-sm">
                 {s.deckName(index + 1)}
               </span>
               {isSelected ? (
-                <span className="rounded-full bg-indigo-700 px-2 py-0.5 text-[11px] font-bold text-white">
+                <span className="whitespace-nowrap rounded-full bg-indigo-700 px-1.5 py-0.5 text-[10px] xl:text-[11px] font-bold text-white">
                   {s.selectedDeckBadge}
                 </span>
               ) : (
@@ -104,18 +101,18 @@ export function ThreeDecksVisual({
             {/* 10-card miniature deck diagram */}
             <DeckPips countA={n} className={isSelected ? "mt-1.5 example-deck" : "mt-1.5"} />
 
-            <div className="mt-1.5 flex items-center justify-between gap-1 text-[11px] font-bold sm:text-xs">
-              <span className="rounded bg-sky-100/90 px-1.5 py-0.5 text-sky-900">
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold xl:text-xs">
+              <span className="rounded bg-sky-100/90 px-1 py-0.5 text-sky-900">
                 {w.deckCount(n, "A")}
               </span>
-              <span className="rounded bg-rose-100/90 px-1.5 py-0.5 text-rose-900">
+              <span className="rounded bg-rose-100/90 px-1 py-0.5 text-rose-900">
                 {w.deckCount(10 - n, "B")}
               </span>
             </div>
           </>
         );
 
-        const baseCls = `rounded-xl border px-2.5 py-2 text-left transition ${
+        const baseCls = `min-w-0 rounded-xl border px-1.5 py-2 text-left transition xl:px-2.5 ${
           isSelected
             ? "border-indigo-500 bg-indigo-50/45 ring-2 ring-indigo-300/60 shadow-2xs"
             : onSelectDeck
@@ -399,7 +396,7 @@ function Example({
   onExitNext?: (example: DrawExample) => void;
 }) {
   const [deal, setDeal] = useState<Deal>(() =>
-    newDeal(10 - favored, previewStage ? "B" : undefined)
+    newDeal(DECKS[DECKS.length - 1].countA, previewStage ? "B" : undefined)
   );
   const [dealVersion, setDealVersion] = useState(0);
   const [stage, setStage] = useState<AnimationStage>(
@@ -684,12 +681,12 @@ function Example({
 
         {/* Center: Bordered Animation Area */}
         <div className="order-1 col-span-2 rounded-2xl border border-slate-200 bg-slate-50/35 p-2 sm:p-2.5 xl:order-2 xl:col-span-1">
-          {/* 3 visual decks displayed right inside the animation canvas where attention stays */}
+          {/* Five visual decks displayed right inside the animation canvas where attention stays */}
           <div className="mb-2.5 rounded-xl border border-indigo-200/80 bg-white px-3 py-2 shadow-2xs">
             <p className="mb-2 text-center text-xs font-bold leading-5 text-slate-800 sm:text-sm">
-              {t.threeDecksLead}
+              {t.decksLead}
             </p>
-            <ThreeDecksVisual
+            <DecksVisual
               lang={lang}
               selectedCountA={countA}
               onSelectDeck={deckSwitchLocked ? undefined : (nextA) => restartAll(nextA)}

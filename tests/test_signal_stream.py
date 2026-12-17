@@ -70,6 +70,7 @@ class SignalStream(unittest.TestCase):
         session = self.post("session/start", **self.entry)
         self.pid = session["participantId"]
         self.orders = session["quizOrder"]
+        self.assertEqual((session["practiceCount"], session["mainCount"]), (3, 36))
         self.assertEqual(set(self.orders), {"bag_mix","replacement","q2","prize_drop","q4","slider_meaning"})
         for order in self.orders.values():
             self.assertEqual(sorted(order), [0, 1, 2])
@@ -127,18 +128,28 @@ class SignalStream(unittest.TestCase):
         self.assertEqual(len(people), 17)
         for p in people:
             schedule = json.loads(p["trial_schedule"])
-            self.assertEqual(len(schedule), 27)
+            self.assertEqual(len(schedule), 39)
             for trial in schedule:
                 self.assertEqual(trial["stakeArm"], p["stake_arm"])
                 self.assertEqual(trial["stakeAmount"], (3 if p["stake_arm"] == "lower" else 6)
                                  * (2 if trial["stakeLevel"] == "high" else 1))
             main = [t for t in schedule if not t["isPractice"]]
-            self.assertEqual(len(main), 24)
+            self.assertEqual(len(main), 36)
+            self.assertEqual(p["planned_main_rounds"], "36")
+            self.assertEqual([r["priorStrength"] for r in schedule[:3]], [.5, .7, .8])
+            self.assertEqual([r["trialIndex"] for r in main], list(range(1,37)))
+            self.assertEqual(Counter(r["priorStrength"] for r in main), {.5:12, .7:12, .8:12})
+            self.assertEqual(len({(r["conditionId"], r["repSet"]) for r in main}), 36)
+            for r in main:
+                self.assertEqual(r["priorStrength"], [.5,.8,.7][(int(r["conditionId"][1:])-1)//6])
+                self.assertEqual(r["favoredCard"], "none" if r["priorB"] == .5 else "A" if r["priorB"] < .5 else "B")
+                self.assertAlmostEqual(r["priorStrength"], max(r["priorB"], 1-r["priorB"]))
+                self.assertEqual(r["signalDiagnosticity"], .7)
             self.assertEqual(Counter((t["supplyMode"], t["stakeLevel"], t["priorB"])
                                      for t in main),
                              {(mode, level, prob): n for mode in ("fast", "slow", "self_paced")
                               for level in ("low", "high")
-                              for prob, n in ((0.2, 1), (0.8, 1), (0.5, 2))})
+                              for prob, n in ((0.2, 1), (0.3, 1), (0.5, 2), (0.7, 1), (0.8, 1))})
 
     def test_quiz_order_and_input_validation(self):
         s = self.start("validate", "zh")
@@ -217,6 +228,57 @@ class SignalStream(unittest.TestCase):
         self.assertEqual(row["return_question"], "bag_mix")
         self.assertTrue(row["return_requested_at"])
 
+    def test_geometric_settlement_and_exports(self):
+        # Balance guarantees two incentivized sessions, one with zero signals.
+        paid = 0
+        for i in range(4):
+            session = self.start("geometry" + str(i))
+            self.assertFalse(session["legacyBsr"])
+            self.assertNotIn("bsrTarget", session)
+            self.pass_quiz()
+            t = session["trial"]
+            while t:
+                payload = self.empty(t)
+                if paid == 1 and not t["isPractice"]:
+                    batch = self.post("trial/signals", **self.key(t), offset=0)["signals"]
+                    obs = [dict(step=j, arrivedAtMs=4000*j, signal=v)
+                           for j, v in enumerate(batch[:3], 1)]
+                    # Two clicks before signal 2 and one just after it at the same millisecond.
+                    revisions = [dict(tMs=8000, signalStep=j, value=b)
+                                 for j,b in [(1,.31),(1,.42),(2,.73)]]
+                    payload.update(signalsObserved=obs, stoppingTimeMs=12500,
+                                   committedRevisions=revisions, finalReport=.73,
+                                   sliderEvents=[dict(r,eventType="commit") for r in revisions])
+                t = self.post("trial/save", **payload)["nextTrial"]
+            p = self.post("session/complete", participantId=self.pid)["payoutSummary"]
+            rows = [r for r in self.export("trials") if r["participant_id"] == self.pid]
+            person = next(r for r in self.export("participants") if r["id"] == self.pid)
+            if session["beliefIncentiveArm"] != "incentivized":
+                self.assertEqual(person["bsr_method"], "")
+                self.assertTrue(all(not r["bsr_target_step"] for r in rows))
+                continue
+            k = p["bsrTargetStep"]
+            self.assertGreaterEqual(k, 1)
+            n = 3 if paid else 0
+            paid += 1
+            selected, = [r for r in rows if r["bsr_method"]]
+            b = (.42 if k == 1 else .73) if n else float(selected["prior_b"])
+            score = round(1 - (b - int(selected["true_state"] == "B"))**2, 4)
+            for row in (selected, person):
+                self.assertEqual(row["bsr_method"], "geometric_signal")
+                self.assertEqual(float(row["bsr_step_probability"]), .3)
+                self.assertEqual(int(row["bsr_target_step"]), k)
+                self.assertEqual(int(row["bsr_eval_step"]), min(n,k))
+                self.assertEqual(int(row["bsr_observed_count"]), n)
+                self.assertEqual(row["bsr_used_fallback"], str(k > n).lower())
+                self.assertEqual(row["bsr_report_step"], str(min(k,2)) if n else "")
+                self.assertEqual(row["bsr_report_time_ms"], "8000" if n else "")
+                self.assertEqual(row["belief_eval_time_ms"], "")
+                self.assertEqual(float(row["belief_report_at_eval"]), b)
+                self.assertEqual(float(row["bsr_score"]), score)
+                self.assertEqual(float(row["belief_bonus"]), 2 * (float(row["bsr_random_draw"]) < score))
+        self.assertEqual(paid, 2)
+
     def test_prolific_bonus(self):
         for study in ["pilot", "other"]:
             entry = dict(platform="prolific", externalId="example", studyId=study,
@@ -272,7 +334,7 @@ class SignalStream(unittest.TestCase):
         key = dict(participantId=person, isPractice=False, trialIndex=sample["trialIndex"])
         seed = self.export("participants")[0]["prng_seed"].encode()
         planned = self.export("trial_schedule")
-        self.assertEqual(len(planned), 27)
+        self.assertEqual(len(planned), 39)
         winner = next(r["true_state"] for r in planned
                       if r["is_practice"] == "false" and int(r["trial_index"]) == sample["trialIndex"])
         signals = list(sample["signals"])
@@ -311,9 +373,9 @@ class SignalStream(unittest.TestCase):
         while trial:
             seen.append(trial)
             trial = self.post("trial/save", **self.empty(trial))["nextTrial"]
-        self.assertEqual(len(seen), 27)
+        self.assertEqual(len(seen), 39)
         main = [t for t in seen if not t["isPractice"]]
-        self.assertEqual(sorted(t["stakeAmount"] for t in main), [menu[0]]*12 + [menu[1]]*12)
+        self.assertEqual(sorted(t["stakeAmount"] for t in main), [menu[0]]*18 + [menu[1]]*18)
         for t in seen:
             self.assertNotIn("trueState", t)
             self.assertEqual(t["signals"], [])
@@ -336,8 +398,10 @@ class SignalStream(unittest.TestCase):
         else:
             self.assertEqual(payout["beliefBonus"], 1)
         trials = self.export("trials")
-        self.assertEqual(len(trials), 27)
-        self.assertEqual(sum(t["occurrence"] == "2" for t in trials),12)
+        self.assertEqual(len(trials), 39)
+        self.assertTrue(all(r["planned_main_rounds"] == "36" for r in trials + planned))
+        self.assertEqual(sum(r["prior_strength"] == "0.7" for r in trials if r["is_practice"] == "false"), 12)
+        self.assertEqual(sum(t["occurrence"] == "2" for t in trials),18)
         saved = next(t for t in trials if t["attempt_id"] == attempt)
         self.assertEqual(saved["payoff_rule"], "multiplicative")
         self.assertEqual(saved["cost_per_signal"], "")

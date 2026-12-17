@@ -3,14 +3,17 @@
 import { studyCopy } from "@/lib/study-copy";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, MoveRight, MoveUp, RotateCcw } from "lucide-react";
-import { EXPERIMENT_CONFIG as config } from "@/config/experiment";
+import { DECKS, EXPERIMENT_CONFIG as config } from "@/config/experiment";
 import { formatMoney, Lang, TRANSLATIONS } from "@/lib/i18n";
 import type { BeliefIncentiveArm, CardOption, ClientTrial, StakeArm, SupplyMode } from "@/types/experiment";
 import { flushSync } from "react-dom";
-import SignalSource, { ThreeDecksVisual, type DrawExample } from "./SignalSource";
+import SignalSource, { DecksVisual, type DrawExample } from "./SignalSource";
 import TrialRunner, { type TourTarget } from "./TrialRunner";
 
 const smallButton = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-45";
+const samplingExamples = [0, 1, 2].map(i =>
+  Number((config.bsrStepPercent * (1 - config.bsrStepPercent / 100) ** i).toFixed(2)) + "%"
+);
 const introStops = ["goal", "source"] as const;
 const tourStops = [
   "prior",
@@ -39,7 +42,7 @@ function TourGoal({ lang, onNext }: { lang: Lang; onNext: () => void }) {
 
   return (
     <section aria-labelledby="tour-goal" className="mx-2 mt-2 rounded-2xl border border-slate-200 bg-white px-4 py-7 text-center shadow-sm sm:px-8 sm:py-10">
-      <div className="mx-auto flex max-w-3xl flex-col items-center">
+      <div className="mx-auto flex max-w-6xl flex-col items-center">
         <span className="rounded-full bg-indigo-100 px-3.5 py-1 text-sm font-bold tabular-nums text-indigo-900">
           1 / {introStops.length}
         </span>
@@ -48,8 +51,8 @@ function TourGoal({ lang, onNext }: { lang: Lang; onNext: () => void }) {
         </h2>
         <p className="mt-3 whitespace-pre-line text-balance text-base leading-7 text-slate-700 sm:text-lg">{t.goal.setup}</p>
 
-        <div className="my-5 w-full max-w-3xl space-y-3">
-          <ThreeDecksVisual lang={lang} />
+        <div className="my-5 w-full max-w-6xl space-y-3">
+          <DecksVisual lang={lang} />
           <div className="flex flex-col items-center gap-2 pt-1">
             <ArrowDown size={22} className="text-indigo-600" aria-hidden="true" />
             <div className="flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-5 py-3 shadow-2xs">
@@ -126,13 +129,15 @@ function exampleHint(lang: Lang, countA: number) {
 }
 
 // No participant seed or scheduled trial is used for a demonstration.
-function exampleRound(mode: SupplyMode, stakeArm: StakeArm, priorB: 0.2 | 0.5 | 0.8 = 0.5) {
+function exampleRound(mode: SupplyMode, stakeArm: StakeArm, priorB: number = 0.5) {
+  const deck = DECKS.find(d => d.priorB === priorB);
+  if (!deck) throw new Error("Unknown demo deck");
   const winner: CardOption = Math.random() < priorB ? "B" : "A";
   const trial: ClientTrial = {
     isPractice: true, trialIndex: 1, conditionId: "demo", repSet: 1,
-    priorStrength: priorB === 0.5 ? 0.5 : 0.8,
+    priorStrength: deck.priorStrength,
     priorB,
-    favoredCard: priorB === 0.2 ? "A" : priorB === 0.8 ? "B" : "none",
+    favoredCard: deck.favoredCard,
     signalDiagnosticity: config.signalDiagnosticity,
     supplyMode: mode,
     refreshIntervalMs: config.supplyModes[mode].refreshIntervalMs,
@@ -244,6 +249,8 @@ function Spotlight({ target, feeHint, linkExample, children }: {
 }
 
 interface RoundGuideProps {
+  previewBonus?: boolean;
+  legacyBsr?: boolean;
   lang: Lang;
   beliefIncentiveArm: BeliefIncentiveArm;
   stakeArm: StakeArm;
@@ -251,20 +258,20 @@ interface RoundGuideProps {
   onStep: (step: 0 | 1 | 2 | 3) => void;
 }
 
-export function RoundGuide({ lang, beliefIncentiveArm, stakeArm, stage, onStep }: RoundGuideProps) {
+export function RoundGuide({ legacyBsr, previewBonus, lang, beliefIncentiveArm, stakeArm, stage, onStep }: RoundGuideProps) {
   const t = TRANSLATIONS[lang].instructions;
   const [introIndex, setIntroIndex] = useState(0);
-  const [tourIndex, setTourIndex] = useState(0);
+  const [tourIndex, setTourIndex] = useState(previewBonus ? tourStops.indexOf("forecast-bonus") : 0);
   const [sourceWatched, setSourceWatched] = useState(false);
   const [round, setRound] = useState(() => exampleRound("fast", stakeArm));
   const [version, setVersion] = useState(0);
   const [phase, setPhase] = useState<"ready" | "playing" | "result">("ready");
   const mode = round.trial.supplyMode;
-  const priorB = round.trial.priorB as 0.2 | 0.5 | 0.8;
+  const priorB = round.trial.priorB;
   const guided = stage === "tour";
   const focus = guided ? tourStops[tourIndex] : undefined;
 
-  function reset(nextMode: SupplyMode, nextPriorB: 0.2 | 0.5 | 0.8 = priorB) {
+  function reset(nextMode: SupplyMode, nextPriorB: number = priorB) {
     setRound(exampleRound(nextMode, stakeArm, nextPriorB));
     setVersion((n) => n + 1);
     setPhase("ready");
@@ -274,7 +281,7 @@ export function RoundGuide({ lang, beliefIncentiveArm, stakeArm, stage, onStep }
 
   const linked = focus === "prior" ? example : null;
   const hint = linked ? exampleHint(lang, linked.countA) : null;
-  const examplePrior = (a: number) => a === 5 ? 0.5 : a > 5 ? 0.2 : 0.8;
+  const examplePrior = (a: number) => (10 - a) / 10;
 
   function enterTour(source: DrawExample) {
     const show = () => {
@@ -390,7 +397,17 @@ export function RoundGuide({ lang, beliefIncentiveArm, stakeArm, stage, onStep }
             {guided && focus === "forecast-bonus" && (
               <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold leading-5 text-emerald-950">
                 {incentivized
-                  ? studyCopy[lang].pay(money(config.beliefBonusAmount))
+                  ? legacyBsr ? studyCopy[lang].legacyPay(money(config.beliefBonusAmount)) : (
+                    <>
+                      {studyCopy[lang].pay(money(config.beliefBonusAmount))}
+                      <details className="mt-1.5">
+                        <summary className="cursor-pointer underline underline-offset-2">{t.samplingLabel}</summary>
+                        <p className="mt-1 font-normal">
+                          {studyCopy[lang].sampling(config.bsrStepPercent, samplingExamples)}
+                        </p>
+                      </details>
+                    </>
+                  )
                   : t.flatRule(money(config.noIncentiveFlatBonus))}
               </div>
             )}

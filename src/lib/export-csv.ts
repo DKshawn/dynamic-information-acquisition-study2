@@ -45,6 +45,8 @@ async function csv<T>(name: string, rows: AsyncGenerator<T>, keys: (keyof T & st
 
 const bsrKeys = [
   "beliefTrialIndex", "beliefEvalTimeMs", "beliefReportAtEval", "beliefTrialTrueState",
+  "bsrMethod", "bsrStepProbability", "bsrTargetStep", "bsrObservedCount",
+  "bsrEvalStep", "bsrUsedFallback", "bsrReportStep", "bsrReportTimeMs",
   "bsrScore", "bsrRandomDraw", "bsrWon",
 ] as const;
 
@@ -55,6 +57,14 @@ function bsrFields(payout?: PayoutSummary | null) {
     beliefEvalTimeMs: draw?.beliefEvalTimeMs,
     beliefReportAtEval: draw?.beliefReportAtEval,
     beliefTrialTrueState: draw?.beliefTrialTrueState,
+    bsrMethod: draw?.bsrMethod ?? (draw?.beliefEvalTimeMs != null ? "uniform_time" : null),
+    bsrStepProbability: draw?.bsrStepProbability,
+    bsrTargetStep: draw?.bsrTargetStep,
+    bsrObservedCount: draw?.bsrObservedCount,
+    bsrEvalStep: draw?.bsrEvalStep,
+    bsrUsedFallback: draw?.bsrUsedFallback,
+    bsrReportStep: draw?.bsrReportStep,
+    bsrReportTimeMs: draw?.bsrReportTimeMs,
     bsrScore: draw?.bsrScore,
     bsrRandomDraw: draw?.bsrRandomDraw,
     bsrWon: draw?.bsrRandomDraw != null && draw.bsrScore != null
@@ -103,6 +113,7 @@ async function* participantRows() {
     const stop = quizStop(p.platform, p.quizResponses);
     yield {
       ...p,
+      plannedMainRounds: p.trialSchedule?.filter(t => !t.isPractice).length,
       ...quizFields(p),
       quizStatus: p.quizPassedAt ? "passed" : stop ? "return_requested" : "pending",
       returnReason: stop ? "quiz_two_incorrect" : null,
@@ -162,7 +173,7 @@ async function* scheduleRows() {
     const orders = occurrenceKeys(p);
     for (const t of p.trialSchedule) {
       yield {
-        ...t, occurrence: t.isPractice ? null : orders.get(t.trialIndex), participantId: p.id, beliefIncentiveArm: p.beliefIncentiveArm,
+        ...t, plannedMainRounds: orders.size, occurrence: t.isPractice ? null : orders.get(t.trialIndex), participantId: p.id, beliefIncentiveArm: p.beliefIncentiveArm,
         payoffRule: t.discountFactor == null ? "linear" : "multiplicative",
         signalsGenerated: t.signals,
       };
@@ -188,6 +199,7 @@ async function* trialRows() {
     const prizeAtStop = prizeAt(t, t.signalsObservedCount);
     yield {
       ...t,
+      plannedMainRounds: person?.orders.size,
       occurrence: t.isPractice ? null : person?.orders.get(t.trialIndex),
       clicked: t.sliderEvents.length > 0,
       revised: t.committedRevisions.length > 0,
@@ -313,13 +325,13 @@ export function downloadCsv(table: string, limit?: number, studyId?: string) {
         "choiceTrialIndex", "choiceTrialChosenCard", "choiceTrialTrueState", "choiceTrialCorrect",
         "choiceTrialSignalsCount", "choiceTrialStake", "choiceTrialSignalCostTotal",
         "choiceTrialDiscountFactor", "choiceTrialPrizeAtStop", ...bsrKeys,
-        "studyVersion", "viewportWidth", "viewportHeight", "languageHistory", "displayCurrency",
+        "studyVersion", "plannedMainRounds", "viewportWidth", "viewportHeight", "languageHistory", "displayCurrency",
         "quizPassedAt", "quizStatus", "returnReason", "returnQuestion", "returnRequestedAt", "quizErrors", "quizResponses", ...quizColumns, "quizOrderRandomized", ...randomizedColumns,
         "prngSeed", "trialSchedule", "payoutSummary",
       ]);
     case "trials":
       return csv(table, trialRows(), [
-        "participantId", "attemptId", "trialIndex", "isPractice", ...conditionKeys,
+        "participantId", "attemptId", "trialIndex", "isPractice", "plannedMainRounds", ...conditionKeys,
         "signalsObservedCount", "finalReport", "stoppingTimeMs", "chosenCard",
         "mismatchGuardCount", "mismatchConfirmed", "isCorrect", "choiceNetPayoff", "bayesianFinalB",
         "committedRevisionsCount", "committedRevisions", "signalsObserved", "sliderEvents", "createdAt",
@@ -337,7 +349,7 @@ export function downloadCsv(table: string, limit?: number, studyId?: string) {
       ]);
     case "trial_schedule":
       return csv(table, scheduleRows(), [
-        "participantId", "trialIndex", "isPractice", "beliefIncentiveArm", ...conditionKeys, "signalsGenerated", "occurrence",
+        "participantId", "trialIndex", "isPractice", "plannedMainRounds", "beliefIncentiveArm", ...conditionKeys, "signalsGenerated", "occurrence",
       ]);
     case "signals":
       return csv(table, signalRows(), [...trialKeys, "trialId", "stakeArm", "step", "signal", "arrivedAtMs", "bayesianB", "remainingPrize"]);

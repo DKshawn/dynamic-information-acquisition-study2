@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { choicePayoff } from "@/lib/choice";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
-import { computeBsrScore, getReportAtTime, isBsrWin } from "@/lib/bayesian";
+import { computeBsrScore, evaluateBsrStep, getReportAtTime, isBsrWin } from "@/lib/bayesian";
 import {
   getParticipantById,
   getTrialsForParticipant,
@@ -49,6 +49,7 @@ export async function POST(req: NextRequest) {
     const choiceBonus = Number(Math.max(0, choiceTrial.choiceNetPayoff).toFixed(2));
 
     // 2. Belief bonus (decoupled from choice trial whenever >= 2 main trials exist)
+    let selection: Partial<PayoutSummary> = {};
     let beliefTrialIndex: number | null = null;
     let beliefEvalTimeMs: number | null = null;
     let beliefReportAtEval: number | null = null;
@@ -63,16 +64,19 @@ export async function POST(req: NextRequest) {
       beliefTrialIndex = beliefPick.trialIndex;
       beliefTrialTrueState = beliefPick.trueState;
 
-      // Uniformly draw t* in [0, stoppingTimeMs]
-      beliefEvalTimeMs = crypto.randomInt(
-        0,
-        Math.max(1, beliefPick.stoppingTimeMs) + 1
-      );
-      beliefReportAtEval = getReportAtTime(
-        beliefPick.priorB,
-        beliefPick.committedRevisions,
-        beliefEvalTimeMs
-      );
+      const target = participant.clientContext?.bsrTarget;
+      if (target) {
+        const result = evaluateBsrStep(beliefPick, target);
+        selection = result;
+        beliefReportAtEval = result.beliefReportAtEval;
+      } else {
+        // Preserve the terms shown to participants enrolled before geometric sampling.
+        selection = { bsrMethod: "uniform_time" };
+        beliefEvalTimeMs = crypto.randomInt(0, Math.max(1, beliefPick.stoppingTimeMs) + 1);
+        beliefReportAtEval = getReportAtTime(
+          beliefPick.priorB, beliefPick.committedRevisions, beliefEvalTimeMs
+        );
+      }
       bsrScore = Number(
         computeBsrScore(beliefReportAtEval, beliefPick.trueState).toFixed(4)
       );
@@ -99,6 +103,7 @@ export async function POST(req: NextRequest) {
         : choicePayoff(choiceTrial, choiceTrial.signalsObservedCount, true),
       choiceBonus,
       beliefIncentiveArm: participant.beliefIncentiveArm,
+      ...selection,
       beliefTrialIndex,
       beliefEvalTimeMs,
       beliefReportAtEval,

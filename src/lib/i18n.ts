@@ -96,7 +96,7 @@ export interface TranslationBundle {
     };
     source: {
       title: string;
-      threeDecksLead: string;
+      decksLead: string;
       deckName: (index: number) => string;
       selectedDeckBadge: string;
       progressSteps: [string, string, string, string];
@@ -175,8 +175,7 @@ export interface TranslationBundle {
     incTitle: string;
     flatTitle: string;
     flatRule: (amount: string) => string;
-    formulaLabel: string;
-    formula: string;
+    samplingLabel: string;
     back: string;
     next: string;
     quizHelp: string;
@@ -272,12 +271,8 @@ export interface TranslationBundle {
     ) => string;
     beliefBonusIncTitle: (roundIdx: number) => string;
     beliefBonusFlatTitle: string;
-    beliefBonusSub: (
-      tSec: string,
-      reportPct: number,
-      bsrScore: string,
-      draw: string
-    ) => string;
+    beliefBonusSub: (pctB: number) => string;
+    beliefOutcome: (won: boolean) => string;
     totalEarnings: string;
     returnProlific: string;
     savedNote: (ref: string) => string;
@@ -299,7 +294,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
     welcome: {
       eyebrow: "Decision-Making Research Study",
       durationPrefix: "Estimated duration:",
-      durationVal: "15 minutes",
+      durationVal: `About ${EXPERIMENT_CONFIG.estimatedMinutes} minutes`,
       basePayLabel: "Fixed base pay:",
       plusBonuses: "+ performance bonuses.",
       consentTitle: "Informed Consent",
@@ -338,7 +333,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       goal: {
         title: "Guess which card the computer drew",
         setup:
-          "Each deck has 10 cards. The computer shows you one deck and draws a card from it.",
+          "Each round, the computer shows you one of these five decks and draws one of its 10 cards at random.",
         deckTargetNote: "Can you tell whether the hidden card is A or B?",
         choice: "Watch how balls drawn from a bag give you clues.",
         tradeoff: "For now, just watch. You’ll try it yourself later.",
@@ -369,7 +364,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       },
       source: {
         title: "Where do the clues come from?",
-        threeDecksLead: "Each round, the computer shows you one deck and draws a card without showing it. Click any deck below to try it.",
+        decksLead: "Each round, the computer shows you one deck and draws a card without showing it. Click any deck below to try it.",
         deckName: (i) => `Deck ${i}`,
         selectedDeckBadge: "Chosen",
         progressSteps: ["1. Draw hidden card", "2. Bag & accuracy", "3. Close bag", "4. Draw 5 signals"],
@@ -422,7 +417,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         ],
         "prior-switch": [
           "Try another deck",
-          "Click a deck on the left to try it. In the main rounds, the computer picks a deck at random for each round.",
+          "Try a deck on the left. The chance of drawing A or B changes with the deck. The chance that a signal matches the hidden card stays at 70%. In the main rounds, the computer picks the deck.",
         ],
         payoff: [
           "② Card choice bonus",
@@ -483,8 +478,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       incTitle: "Bar bonus",
       flatTitle: "Fixed bar bonus",
       flatRule: (amount) => `Fixed ${amount} bonus for finishing, wherever you click on the bar.`,
-      formulaLabel: "How is it calculated?",
-      formula: "Chance of winning = 1 − (b − y)². Here b is where you placed the bar toward B (0 to 1; defaults to deck odds before your first click). If the computer drew B, y = 1. If it drew A, y = 0.",
+      samplingLabel: "How is the signal number picked?",
       back: "Back",
       next: "Next",
       quizHelp: "Get all six right to start practice. You can try again.",
@@ -602,10 +596,10 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       choiceBonusTitle: (r) => `Card Choice Bonus (Drawn: Main Round #${r})`,
       choiceBonusSub: (chosen, trueCard, signals, initialPrize) =>
         `Your choice ${chosen} · Card drawn ${trueCard} · ${signals} signals · Starting prize ${initialPrize}`,
-      beliefBonusIncTitle: (r) => `Belief Bar Bonus (Drawn: Main Round #${r})`,
+      beliefBonusIncTitle: (r) => `Bar bonus · Main round ${r}`,
       beliefBonusFlatTitle: "Belief Bar Bonus (Flat Rate)",
-      beliefBonusSub: (tSec, pct, score, draw) =>
-        `Random instant t* = ${tSec}s | Report = ${pct}% Card B | BSR score = ${score} vs random draw = ${draw}`,
+      beliefBonusSub: (pctB) => `Your estimate · A ${100 - pctB}%　B ${pctB}%`,
+      beliefOutcome: (won) => won ? "You won the bar bonus" : "You didn’t win the bar bonus",
       totalEarnings: "Total Earnings",
       returnProlific: "Complete & Return to Prolific →",
       savedNote: (ref) =>
@@ -622,7 +616,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
     welcome: {
       eyebrow: "意思決定に関する実験",
       durationPrefix: "所要時間の目安：",
-      durationVal: "約15分",
+      durationVal: `約${EXPERIMENT_CONFIG.estimatedMinutes}分`,
       basePayLabel: "固定参加報酬：",
       plusBonuses: "＋ 成果に応じた追加報酬",
       consentTitle: "実験参加への同意（インフォームド・コンセント）",
@@ -661,7 +655,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       goal: {
         title: "コンピューターが引いたカードを当てましょう",
         setup:
-          "どのデッキにもカードが10枚あります。表示されたデッキからコンピューターが1枚引きます。",
+          "毎回、5種類のデッキのうち1つが表示されます。コンピューターがその中の10枚からランダムに1枚引きます。",
         deckTargetNote: "伏せたカードは A と B のどちらでしょう？",
         choice: "袋から引く玉が、どうヒントになるか見てみましょう。",
         tradeoff: "ここでは見るだけです。操作はあとで試せます。",
@@ -692,7 +686,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       },
       source: {
         title: "袋の玉はどうしてヒントになる？",
-        threeDecksLead: "毎回、表示されたデッキからコンピューターが1枚引きます。引いたカードは見えません。下のデッキをクリックして試せます。",
+        decksLead: "毎回、表示されたデッキからコンピューターが1枚引きます。引いたカードは見えません。下のデッキをクリックして試せます。",
         deckName: (i) => `セット ${i}`,
         selectedDeckBadge: "選択中",
         progressSteps: ["1. PCが裏向きで抽選", "2. 袋の仕組みと精度", "3. 袋を閉じる", "4. 5回引く"],
@@ -745,7 +739,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         ],
         "prior-switch": [
           "デッキを変えてみましょう",
-          "左のボタンで別のデッキを試せます。本番では毎回、コンピューターがランダムにデッキを選びます。",
+          "左でデッキを変えると、A や B を引く確率が変わります。どのデッキでも、シグナルと引いたカードが一致する確率は70%です。本番ではコンピューターがデッキを選びます。",
         ],
         payoff: [
           "② カードを当てたときの賞金",
@@ -806,8 +800,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       incTitle: "バー回答ボーナス",
       flatTitle: "定額バーボーナス",
       flatRule: (amount) => `バーのクリック位置にかかわらず、完了すると一律 ${amount} が支払われます。`,
-      formulaLabel: "計算方法",
-      formula: "当選確率 = 1 − (b − y)²（b はその時点での B 側の位置 0〜1、初回クリック前はデッキの確率。引いたカードが B なら y = 1、A なら y = 0）。",
+      samplingLabel: "シグナルの番号はどう選ぶの？",
       back: "戻る",
       next: "次へ",
       quizHelp: "6問すべてに正解すると練習が始まります。何度でも回答できます。",
@@ -925,10 +918,10 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       choiceBonusTitle: (r) => `カード選択ボーナス（抽選：本番第 ${r} ラウンド）`,
       choiceBonusSub: (chosen, trueCard, signals, initialPrize) =>
         `選択：カード${chosen}（引いたカード：カード${trueCard}）｜ シグナル数：${signals}回 ｜ 開始時の賞金：${initialPrize}`,
-      beliefBonusIncTitle: (r) => `バー回答ボーナス（抽選：本番第 ${r} ラウンド）`,
+      beliefBonusIncTitle: (r) => `バー回答ボーナス（本番第 ${r} ラウンド）`,
       beliefBonusFlatTitle: "定額バーボーナス（一律報酬）",
-      beliefBonusSub: (tSec, pct, score, draw) =>
-        `抽選時点 t* = ${tSec}秒 ｜ 報告値 = カードB ${pct}% ｜ BSRスコア = ${score} vs 乱数 = ${draw}`,
+      beliefBonusSub: (pctB) => `あなたの予想 · A ${100 - pctB}%　B ${pctB}%`,
+      beliefOutcome: (won) => won ? "当選しました" : "今回は当たりませんでした",
       totalEarnings: "合計獲得報酬",
       returnProlific: "実験を完了して Prolific に戻る →",
       savedNote: (ref) =>
@@ -945,7 +938,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
     welcome: {
       eyebrow: "决策行为研究实验",
       durationPrefix: "预计耗时：",
-      durationVal: "约 15 分钟",
+      durationVal: `约 ${EXPERIMENT_CONFIG.estimatedMinutes} 分钟`,
       basePayLabel: "固定基础报酬：",
       plusBonuses: "+ 表现奖金。",
       consentTitle: "知情同意书",
@@ -984,7 +977,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       goal: {
         title: "猜猜电脑抽到了哪张牌",
         setup:
-          "每套牌有 10 张。电脑会展示其中一套，再从中随机抽出一张，背面朝上。",
+          "每轮电脑会展示下面 5 套牌中的一套，再从这套牌的 10 张牌里随机抽出一张，背面朝上。",
         deckTargetNote: "这张藏起来的牌是 A 还是 B？",
         choice: "先看看从袋子里抽出的球，怎样帮您判断这张牌。",
         tradeoff: "这一部分只看示例，稍后再亲自试玩。",
@@ -1015,7 +1008,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       },
       source: {
         title: "抽出的球为什么能提供线索？",
-        threeDecksLead: "每轮电脑会展示一套牌，再从中抽一张，先不让您看。这里可以点下面任意一套试试。",
+        decksLead: "每轮电脑会展示一套牌，再从中抽一张，先不让您看。这里可以点下面任意一套试试。",
         deckName: (i) => `第 ${i} 套`,
         selectedDeckBadge: "本轮选用",
         progressSteps: ["1. 抽一张牌", "2. 看看袋里的球", "3. 封住袋口", "4. 抽 5 次球"],
@@ -1068,7 +1061,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
         ],
         "prior-switch": [
           "换套牌试试",
-          "点左边的按钮就能换套牌。正式实验中，每轮由电脑随机选一套，您不能自己换。",
+          "点左边换套牌，看看抽到 A 和 B 的概率怎么变。无论哪套牌，信号与抽出的牌相符的概率都是 70%。正式实验中由电脑选套牌。",
         ],
         payoff: [
           "② 选卡奖金怎么算？",
@@ -1129,8 +1122,7 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       incTitle: "滑条奖金",
       flatTitle: "固定滑条奖金",
       flatRule: (amount) => `只要完成实验，就能拿到 ${amount}。滑条点在哪里都一样。`,
-      formulaLabel: "具体怎么算？",
-      formula: "中奖概率 = 1 − (b − y)²（b 为该时刻滑条偏向 B 的比例 0~1，首次点击前按套牌概率算；抽到 B 时 y=1，抽到 A 时 y=0）。",
+      samplingLabel: "信号序号怎么抽？",
       back: "返回",
       next: "下一步",
       quizHelp: "全部答对 6 题即可开始练习，可重复作答。",
@@ -1248,10 +1240,10 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       choiceBonusTitle: (r) => `选卡奖金（抽中：正式第 ${r} 轮）`,
       choiceBonusSub: (chosen, trueCard, signals, initialPrize) =>
         `您的选择 ${chosen} · 电脑抽到的牌 ${trueCard} · 观察了 ${signals} 个信号 · 初始奖金 ${initialPrize}`,
-      beliefBonusIncTitle: (r) => `滑条奖金（抽中：正式第 ${r} 轮）`,
+      beliefBonusIncTitle: (r) => `滑条奖金（正式第 ${r} 轮）`,
       beliefBonusFlatTitle: "固定滑条奖金",
-      beliefBonusSub: (tSec, pct, score, draw) =>
-        `随机时刻 t* = ${tSec} 秒 | 当时预测 = 卡牌 B ${pct}% | BSR 得分 = ${score} vs 随机抽签 = ${draw}`,
+      beliefBonusSub: (pctB) => `您的判断 · A ${100 - pctB}%　B ${pctB}%`,
+      beliefOutcome: (won) => won ? "已中奖" : "未中奖",
       totalEarnings: "合计总报酬",
       returnProlific: "完成并返回 Prolific →",
       savedNote: (ref) =>
