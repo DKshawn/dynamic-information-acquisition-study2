@@ -33,20 +33,21 @@ export async function POST(req: NextRequest) {
     const studyId = body.studyId ? String(body.studyId).slice(0, 128) : null;
     const sessionId = body.sessionId ? String(body.sessionId).slice(0, 128) : null;
 
-    // Cross-randomize belief-elicitation incentive arm (50/50).
-    // armOverride is only honored outside production so live participants cannot self-select arms.
-    const requestedArm =
-      process.env.NODE_ENV !== "production" ? body.armOverride : undefined;
-    const beliefIncentiveArm: BeliefIncentiveArm =
-      requestedArm === "incentivized" || requestedArm === "no_incentive"
-        ? requestedArm
-        : crypto.randomInt(0, 2) === 0
-        ? "incentivized"
-        : "no_incentive";
-
-    const requestedStakes = process.env.NODE_ENV === "development" ? body.stakeOverride : undefined;
-    const stakeArm: StakeArm = requestedStakes === "lower" || requestedStakes === "higher"
-      ? requestedStakes : crypto.randomInt(0, 2) === 0 ? "lower" : "higher";
+    // Production always considers all four cells. Preview overrides are development-only.
+    const dev = process.env.NODE_ENV === "development";
+    const menus: StakeArm[] = ["lower", "higher"];
+    const arms: BeliefIncentiveArm[] = ["incentivized", "no_incentive"];
+    const cells = menus.flatMap(stakeArm => arms.map(beliefIncentiveArm => ({
+      stakeArm, beliefIncentiveArm,
+    }))).filter(cell => !dev || (
+      (!menus.includes(body.stakeOverride) || body.stakeOverride === cell.stakeArm) &&
+      (!arms.includes(body.armOverride) || body.armOverride === cell.beliefIncentiveArm)
+    ));
+    // Random priority breaks ties identically in local storage and PostgreSQL.
+    for (let i = cells.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(i + 1);
+      [cells[i], cells[j]] = [cells[j], cells[i]];
+    }
 
     // A retry from the same tab has the same unguessable id. An external ID alone
     // never grants access to another participant's answers or payout.
@@ -79,21 +80,18 @@ export async function POST(req: NextRequest) {
     const context = { width: size(body.width), height: size(body.height), languages };
 
     const prngSeed = `${participantId}-${crypto.randomBytes(6).toString("hex")}`;
-    const trialSchedule = generateTrialPlan(prngSeed, stakeArm).map((trial) => ({
+    const schedule = (stakeArm: StakeArm) => generateTrialPlan(prngSeed, stakeArm).map((trial) => ({
       ...trial, signals: signalBatch(prngSeed, trial, 0),
     }));
 
-    const record: ParticipantRecord = {
+    const entry = {
       id: participantId,
       externalId,
       platform,
       language,
       studyId,
       sessionId,
-      beliefIncentiveArm,
-      stakeArm,
       prngSeed,
-      trialSchedule,
       studyVersion, clientContext: context, quizResponses: [],
       quizAttempts: 0,
       consentAcceptedAt: new Date().toISOString(),
@@ -103,14 +101,16 @@ export async function POST(req: NextRequest) {
     };
 
     try {
-      await createParticipant(record);
+      const saved = await createParticipant(entry, cells, {
+        lower: schedule("lower"), higher: schedule("higher"),
+      });
+      return view(saved);
     } catch (err) {
       if (!(err instanceof DuplicateParticipantError)) throw err;
       const same = await getParticipantById(participantId);
       if (same) return view(same);
       return NextResponse.json({ error: "Already registered" }, { status: 409 });
     }
-    return view(record);
   } catch (err) {
     console.error("Error in /api/session/start:", err);
     return NextResponse.json(

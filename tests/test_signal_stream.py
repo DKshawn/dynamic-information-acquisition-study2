@@ -1,4 +1,5 @@
 """After npm run build, test the actual server in a disposable local data directory."""
+from collections import Counter
 import csv
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -96,6 +97,39 @@ class SignalStream(unittest.TestCase):
             self.post(path, **payload)
         self.assertEqual(err.exception.code, expected)
         err.exception.close()
+
+    def test_balanced_enrollment_and_prior_pairs(self):
+        def register(body):
+            return self.post("session/start", **body)
+
+        entries = [dict(externalId=f"p{i}", nonce=str(uuid4()), studyId="balanced",
+                        armOverride="incentivized", stakeOverride="higher") for i in range(12)]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            sessions = list(pool.map(register, entries + entries[:4]))
+        self.assertEqual(sessions[:4], sessions[12:])
+        groups = Counter((s["stakeArm"], s["beliefIncentiveArm"]) for s in sessions[:12])
+        self.assertEqual(groups, {(m, a): 3 for m in ("higher", "lower")
+                                  for a in ("incentivized", "no_incentive")})
+        # Start another cohort after creating a deficit in the first one.
+        register(dict(externalId="extra", studyId="balanced"))
+        other = [register(dict(externalId=f"p{i}", studyId="other")) for i in range(4)]
+        self.assertEqual(len({(s["stakeArm"], s["beliefIncentiveArm"]) for s in other}), 4)
+        people = self.export("participants")
+        self.assertEqual(len(people), 17)
+        for p in people:
+            schedule = json.loads(p["trial_schedule"])
+            self.assertEqual(len(schedule), 27)
+            for trial in schedule:
+                self.assertEqual(trial["stakeArm"], p["stake_arm"])
+                self.assertEqual(trial["stakeAmount"], (3 if p["stake_arm"] == "lower" else 6)
+                                 * (2 if trial["stakeLevel"] == "high" else 1))
+            main = [t for t in schedule if not t["isPractice"]]
+            self.assertEqual(len(main), 24)
+            self.assertEqual(Counter((t["supplyMode"], t["stakeLevel"], t["priorB"])
+                                     for t in main),
+                             {(mode, level, prob): n for mode in ("fast", "slow", "self_paced")
+                              for level in ("low", "high")
+                              for prob, n in ((0.2, 1), (0.8, 1), (0.5, 2))})
 
     def test_quiz_order_and_input_validation(self):
         s = self.start("validate", "zh")

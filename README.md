@@ -5,12 +5,12 @@ Next.js (TypeScript) + Supabase web implementation of the simplified two-state, 
 ## Design Highlights
 - **Two possible winners**: Prior strength is 50% or 80%, with the favored card randomized. Each signal independently matches the winner with probability 70%. There is no signal-count limit. Participants may choose before seeing a signal.
 - **Choice bonus**: Select one main round at random. An incorrect choice earns zero. A correct choice earns `W * 0.978 ** n` dollars for `n` displayed signals. Each signal reduces the remaining prize by 2.2%. Time and probability clicks alone leave it unchanged. Compute from the starting prize and round once to cents. A very long trial can round to zero and still continue. The fixed participation fee and forecast award are separate.
-- **Independent participant assignments**: Randomize the prize menu (`lower`: $3/$6, `higher`: $6/$12) and forecast incentive separately, each 50/50. All four combinations have equal probability. The $6 prize is high within the lower menu and low within the higher menu.
+- **Balanced enrollment**. Cross the prize menu (`lower` $3/$6 or `higher` $6/$12) with the forecast incentive. Within each study ID and version, assign each new registration to a least-populated cell, breaking ties randomly. This produces shuffled blocks of four from an empty cohort. Existing assignments count, including dropouts. Completion counts can differ. Missing study IDs share one cohort.
 - **Within-subject factorial design (24 main trials + 3 practice)**:
   - Prior strength: `0.50`, `0.80`
   - Supply mode: `fast` (`1.0s`), `slow` (`4.0s`), `self_paced`
   - Stake level: `low` or `high` within the assigned menu
-  - 2 condition-matched repetitions (`rep_set` 1 & 2), fully randomized order per participant.
+  - 2 condition-matched repetitions (`rep_set` 1 & 2), fully randomized order per participant. Each mode × stake pair has one A-favored and one B-favored strong prior in random order (6 each overall).
 - **Forecast treatment**: `incentivized` (decoupled BSR belief bonus on a separate random trial & random instant $t^*$) vs `no_incentive` (flat completion bonus).
 - **UI & Logging**: Starting probabilities, one history of numbered signals and the signal accuracy, click-to-set probability bar initialized at the trial's prior (no 0/100 auto-submit), independent `Stop & Choose Card A / B` buttons, millisecond `performance.now()` timestamps.
 
@@ -34,7 +34,7 @@ npm run dev
 - In development, `?preview=guide&stakes=higher&lang=ja` starts at the instructions. Pass the quiz to try all 3 practice and 24 main rounds in memory. The preview creates no participant, saves no data and ends without a payout.
 
 ## Connecting Supabase (Before Vercel Deployment)
-1. Use `supabase/schema.sql` for a new database or `supabase/study2_upgrade.sql` for an existing three-table deployment. The transactional upgrade retains old sessions and allows zh, en and ja. The identity index only applies to the new study version.
+1. Use `supabase/schema.sql` for a new database or `supabase/study2_upgrade.sql` for an existing three-table deployment. The transactional upgrade retains old sessions and allows zh, en and ja. The identity index only applies to the new study version. **Before deploying the balanced start route**, also run `supabase/balanced_enrollment.sql` once on new and existing databases. It adds the service-only enrollment function and count index. Missing RPC support blocks new registrations to prevent unbalanced fallback.
 2. Copy `.env.example` to `.env.local` and fill:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY`

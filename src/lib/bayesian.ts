@@ -156,6 +156,9 @@ export function generateTrialPlan(seedStr: string, stakeArm: StakeArm): PlannedT
   const stakeList: StakeLevel[] = ["low", "high"];
   const priorList: Array<0.5 | 0.8> = [0.5, 0.8];
 
+  // Within each mode × stake pair, randomly choose the first direction
+  // and reverse it in the matched repetition before shuffling all trials.
+  const firstDirection = new Map<number, CardOption>();
   const mainTrialsRaw: PlannedTrial[] = [];
   for (const repSet of [1, 2] as const) {
     let condNum = 0;
@@ -163,8 +166,15 @@ export function generateTrialPlan(seedStr: string, stakeArm: StakeArm): PlannedT
       for (const supplyMode of supplyList) {
         for (const stakeLevel of stakeList) {
           condNum++;
-          const favoredCard: "A" | "B" | "none" =
-            priorStrength === 0.5 ? "none" : rng() < 0.5 ? "A" : "B";
+          let favoredCard: CardOption | "none" = "none";
+          if (priorStrength === 0.8) {
+            if (repSet === 1) {
+              favoredCard = rng() < 0.5 ? "A" : "B";
+              firstDirection.set(condNum, favoredCard);
+            } else {
+              favoredCard = firstDirection.get(condNum) === "A" ? "B" : "A";
+            }
+          }
           const priorB =
             favoredCard === "none"
               ? 0.5

@@ -403,8 +403,8 @@ input[type="range"].belief-slider::-moz-range-thumb:active {
   .guide-tip > p { line-height: 1.35; }
 }
 
-/* The first guide step keeps both destinations bright while the example lands. */
-[data-linked-example] [data-tour="prior"] {
+/* Keep the deck visible during the example transition and deck switching. */
+.guide-stage:is([data-linked-example], [data-tour-step="prior-switch"]) [data-tour="prior"] {
   position: relative;
   z-index: 1;
   box-shadow: 0 0 0 2px white, 0 0 0 7px #22c55e;

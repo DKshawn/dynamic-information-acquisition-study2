@@ -5,6 +5,7 @@ import fs from "fs/promises";
 import path from "path";
 import {
   ParticipantRecord,
+  StakeArm,
   PayoutSummary,
   RecordedTrialEvent,
   SavedTrialRecord,
@@ -73,8 +74,12 @@ function serialize<T>(fn: () => Promise<T>): Promise<T> {
 
 export class DuplicateParticipantError extends Error {}
 
-export function createParticipant(record: ParticipantRecord) {
-  return serialize(() => insertParticipant(record));
+type Entry = Omit<ParticipantRecord, "stakeArm" | "beliefIncentiveArm" | "trialSchedule">;
+type Cell = { stakeArm: StakeArm; beliefIncentiveArm: ParticipantRecord["beliefIncentiveArm"] };
+type Schedules = Record<StakeArm, ParticipantRecord["trialSchedule"]>;
+
+export function createParticipant(record: Entry, cells: Cell[], schedules: Schedules) {
+  return serialize(() => insertParticipant(record, cells, schedules));
 }
 
 export function saveTrialRecord(record: SavedTrialRecord) {
@@ -95,30 +100,12 @@ export function updateParticipantProgress(id: string, updates: Progress) {
 }
 
 async function insertParticipant(
-  record: ParticipantRecord
+  record: Entry, cells: Cell[], schedules: Schedules
 ): Promise<ParticipantRecord> {
   if (isSupabaseConfigured()) {
-    const sb = getSupabaseAdmin();
-    const { data, error } = await sb
-      .from("participants")
-      .insert({
-        id: record.id,
-        external_id: record.externalId,
-        platform: record.platform,
-        language: record.language,
-        study_id: record.studyId,
-        session_id: record.sessionId,
-        belief_incentive_arm: record.beliefIncentiveArm,
-        stake_arm: record.stakeArm,
-        prng_seed: record.prngSeed,
-        trial_schedule: record.trialSchedule,
-        study_version: record.studyVersion,
-        client_context: record.clientContext,
-        quiz_responses: [],
-        quiz_attempts: record.quizAttempts,
-        consent_accepted_at: record.consentAcceptedAt,
-      })
-      .select("*")
+    // The DB lock must cover both counting and inserting across server instances.
+    const { data, error } = await getSupabaseAdmin()
+      .rpc("enroll_study2", { entry: record, cells, schedules })
       .single();
 
     if (error?.code === "23505") throw new DuplicateParticipantError();
@@ -132,9 +119,16 @@ async function insertParticipant(
      p.externalId.trim().toLowerCase() === record.externalId.toLowerCase()))) {
     throw new DuplicateParticipantError();
   }
-  all.push(record);
+  const cohort = all.filter(p => p.studyVersion === record.studyVersion &&
+    (p.studyId ?? "") === (record.studyId ?? ""));
+  const [selected] = cells.map(cell => ({
+    cell, count: cohort.filter(p => p.stakeArm === cell.stakeArm &&
+      p.beliefIncentiveArm === cell.beliefIncentiveArm).length,
+  })).sort((a, b) => a.count - b.count);
+  const assigned = { ...record, ...selected.cell, trialSchedule: schedules[selected.cell.stakeArm] };
+  all.push(assigned);
   await writeLocalJson(LOCAL_PARTICIPANTS_FILE, all);
-  return record;
+  return assigned;
 }
 
 export async function getParticipantById(

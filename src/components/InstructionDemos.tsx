@@ -156,7 +156,7 @@ function Spotlight({ target, feeHint, linkExample, children }: {
     const ring = hole.current!;
     const frame = box.parentElement!;
     const area = frame.querySelector<HTMLElement>(`[data-tour="${linkExample ? "signals" : target}"]`);
-    const deck = linkExample ? frame.querySelector<HTMLElement>('[data-tour="prior"]') : null;
+    const deck = linkExample || target === "prior-switch" ? frame.querySelector<HTMLElement>('[data-tour="prior"]') : null;
     if (!area) return;
     const payoff = (target === "signals" || target === "signals-switch") ? frame.querySelector<HTMLElement>('[data-tour="payoff"]') : null;
     const signals = target === "signals-switch" ? frame.querySelector<HTMLElement>('[data-tour="signals"]') : null;
@@ -176,8 +176,9 @@ function Spotlight({ target, feeHint, linkExample, children }: {
       const below = outer.height - top - rect.height;
       // Keep the signal tip below the grid so it never covers the changing payoffs.
       const above = !deck && !payoff && below < height + gap + edge && top > below;
+      const paired = signals ?? deck;
       const y = above ? top - gap - height :
-        Math.max(top + rect.height, signals ? signals.getBoundingClientRect().bottom - outer.top : 0) + gap;
+        Math.max(top + rect.height, paired ? paired.getBoundingClientRect().bottom - outer.top : 0) + gap;
       Object.assign(ring.style, {
         width: `${rect.width + padX * 2}px`, height: `${rect.height + padding * 2}px`,
         left: `${left - padX}px`, top: `${top - padding}px`,
@@ -187,7 +188,7 @@ function Spotlight({ target, feeHint, linkExample, children }: {
       box.style.top = `${y}px`;
       box.style.setProperty("--arrow-x", `${center - x}px`);
       box.style.visibility = "visible";
-      let start = deck?.getBoundingClientRect().top ?? outer.top + Math.min(top, y);
+      let start = Math.min(deck?.getBoundingClientRect().top ?? Infinity, outer.top + Math.min(top, y));
       let end = outer.top + Math.max(top + rect.height, y + height);
       if (payoff && note.current) {
         const pay = payoff.getBoundingClientRect();
@@ -212,6 +213,7 @@ function Spotlight({ target, feeHint, linkExample, children }: {
     const observer = new ResizeObserver(position);
     observer.observe(frame);
     observer.observe(area);
+    if (deck) observer.observe(deck);
     if (payoff) observer.observe(payoff);
     if (signals) observer.observe(signals);
     observer.observe(box);
