@@ -836,9 +836,6 @@ export default function TrialRunner({
             <h3 className="text-xl font-extrabold text-slate-900">
               {t.readyGateTitle}
             </h3>
-            <p className="mx-auto max-w-xl text-base leading-relaxed text-slate-600">
-              {trial.isPractice ? guide.practiceReady : t.readyGateSub}
-            </p>
             {!canFit && <p role="alert" className="font-semibold text-amber-900">{copy.small}</p>}
             <div className="pt-1">
               <button
@@ -906,7 +903,7 @@ export default function TrialRunner({
               signals={signalsObserved}
               accuracy={signalAccuracy}
               // Reserve the hint row so the choice controls stay still when the first signal arrives.
-              clue={snapshot || (!trial.isPractice && signalsObserved.length > 0) ? "" : undefined}
+              clue={demo || (trial.isPractice && signalsObserved.length > 0) ? undefined : ""}
               feedback={!!feedback}
               guided={demo?.guided}
               inert={!!focus && focus !== "signals" && focus !== "signals-switch"}

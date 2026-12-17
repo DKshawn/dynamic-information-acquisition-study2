@@ -135,7 +135,6 @@ export interface TranslationBundle {
       takeawayBody: (many: number, few: number, percent: number) => string;
       switchBtn: (letter: string) => string;
     };
-    practiceReady: string;
     modes: Record<"fast" | "slow" | "self_paced", string>;
     tips: {
       prior: [string, string];
@@ -224,7 +223,6 @@ export interface TranslationBundle {
     ifRight: string;
     ifWrong: string;
     readyGateTitle: string;
-    readyGateSub: string;
     startRoundBtn: string;
     signalsTitle: string;
     signalAccuracy: string;
@@ -416,7 +414,6 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
           `There are ${many} matching balls and ${few} decoys. A decoy has the other letter, so you can draw a B ball even if the computer drew card A, and vice versa.`,
         switchBtn: (letter) => `If the computer draws ${letter}`,
       },
-      practiceReady: "You can choose either card at any time, even before the first signal.",
       modes: { fast: "Fast · 1s", slow: "Slow · 4s", self_paced: "Self-paced" },
       tips: {
         prior: [
@@ -562,7 +559,6 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       ifRight: "If right:",
       ifWrong: "If wrong:",
       readyGateTitle: "Check the deck probabilities and prize",
-      readyGateSub: "You can choose either card as soon as the round starts, even before the first signal.",
       startRoundBtn: "Start Round →",
       signalsTitle: "Signals",
       signalAccuracy: "Signal accuracy",
@@ -741,7 +737,6 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
           `どちらの袋にもカードと同じ文字の玉が${many}個とダミーが${few}個あります。引いたカードが A でも B が出ることがあり、逆もあります。`,
         switchBtn: (letter) => `${letter} を引いた場合`,
       },
-      practiceReady: "最初のシグナルが出る前でも、いつでもどちらのカードでも選べます。",
       modes: { fast: "高速・1秒", slow: "低速・4秒", self_paced: "自己ペース" },
       tips: {
         prior: [
@@ -887,7 +882,6 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       ifRight: "正解なら：",
       ifWrong: "不正解なら：",
       readyGateTitle: "デッキの確率と賞金を確認してください",
-      readyGateSub: "ラウンド開始直後から、最初のシグナルが届く前でもどちらのカードでも選べます。",
       startRoundBtn: "ラウンドを開始 →",
       signalsTitle: "シグナル",
       signalAccuracy: "シグナル精度",
@@ -1066,7 +1060,6 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
           `两种袋子里都有 ${many} 个球和牌上的字母相同，还有 ${few} 个干扰球。所以，电脑抽到 A 牌时，也可能抽出 B 球，反过来也一样。`,
         switchBtn: (letter) => `如果电脑抽到 ${letter}`,
       },
-      practiceReady: "您可以随时选择任意一张卡，包括在第一个信号出现之前。",
       modes: { fast: "快速 · 1秒", slow: "慢速 · 4秒", self_paced: "自主节奏" },
       tips: {
         prior: [
@@ -1212,7 +1205,6 @@ export const TRANSLATIONS: Record<Lang, TranslationBundle> = {
       ifRight: "若选对：",
       ifWrong: "若选错：",
       readyGateTitle: "请确认本轮套牌的概率与奖金",
-      readyGateSub: "本轮一旦开始，即使在第一个信号出现前，您也可以随时选择任意一张卡。",
       startRoundBtn: "开始本轮 →",
       signalsTitle: "信号",
       signalAccuracy: "信号精度",

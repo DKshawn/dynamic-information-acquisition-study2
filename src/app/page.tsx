@@ -365,7 +365,10 @@ function ExperimentContent() {
             </h2>
             <p>{t.welcome.consentP1}</p>
             <p>{t.welcome.consentP2}</p>
-            <p>{prolific ? pilot.tab : copy.useTab}</p>
+            <p>
+              <strong className="font-semibold">{copy.keepOpen}</strong>{" "}
+              {prolific ? pilot.tab : copy.languageAndCurrency}
+            </p>
             {prolific && <p className="font-medium">{pilot.limit}</p>}
           </div>
 
