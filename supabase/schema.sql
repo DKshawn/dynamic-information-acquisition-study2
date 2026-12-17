@@ -7,12 +7,12 @@ create table if not exists public.participants (
   id uuid primary key default gen_random_uuid(),
   external_id text not null,
   platform text not null default 'direct', -- 'prolific' | 'lab' | 'direct'
-  language text not null default 'en' check (language in ('en', 'ja')),
+  language text not null default 'en' check (language in ('en', 'ja', 'zh')),
   study_id text,
   session_id text,
   belief_incentive_arm text not null check (belief_incentive_arm in ('incentivized', 'no_incentive')),
   prng_seed text not null,
-  trial_schedule jsonb not null, -- Full pre-generated schedule including server-only true_state
+  trial_schedule jsonb not null, -- Initial signal buffers and server-only trial terms
   quiz_attempts integer not null default 0,
   consent_accepted_at timestamptz,
   completed_at timestamptz,
@@ -44,9 +44,9 @@ create table if not exists public.trials (
   refresh_interval_ms integer, -- 1000, 4000, or null for self_paced
   stake_level text not null check (stake_level in ('low', 'high')),
   stake_amount numeric(10, 2) not null,
-  cost_per_signal numeric(10, 4) not null,
+  cost_per_signal numeric(10, 4), -- Only for legacy linear-fee trials
   true_state text not null check (true_state in ('A', 'B')),
-  signals_generated jsonb not null, -- Full 20-signal sequence generated for this trial
+  signals_generated jsonb not null, -- Generated prefix, including at least all observed signals
   signals_observed_count integer not null,
   signals_observed jsonb not null, -- Array of { step, signal, arrived_at_ms }
   slider_events jsonb not null, -- Array of { t_ms, event_type, value, signal_step }
@@ -63,8 +63,18 @@ create table if not exists public.trials (
   unique (participant_id, is_practice, trial_index)
 );
 
+-- Re-runnable upgrade. Pre-existing linear trials keep the original fixed fee.
+alter table public.participants add column if not exists stake_arm text check (stake_arm in ('lower', 'higher'));
+alter table public.trials add column if not exists stake_arm text check (stake_arm in ('lower', 'higher'));
+alter table public.trials add column if not exists discount_factor numeric(7, 6) check (discount_factor > 0 and discount_factor < 1);
+alter table public.trials alter column cost_per_signal drop not null;
+
 -- Existing deployments can run this schema again to add event tracking.
 alter table public.trials add column if not exists attempt_id uuid;
+
+-- Existing deployments can run this schema again to allow Simplified Chinese ('zh').
+alter table public.participants drop constraint if exists participants_language_check;
+alter table public.participants add constraint participants_language_check check (language in ('en', 'ja', 'zh'));
 
 -- Lifecycle events are saved even when the trial itself is never submitted.
 create table if not exists public.trial_events (

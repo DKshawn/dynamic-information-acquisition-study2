@@ -1,8 +1,12 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
 import { formatMoney, Lang, TRANSLATIONS } from "@/lib/i18n";
+import SignalPanel from "./SignalPanel";
+import { DeckPips } from "./SignalSource";
+import { useSignalBuffer } from "./useSignalBuffer";
+import { choicePayoff } from "@/lib/choice";
 import { createTrialEventRecorder } from "@/lib/trial-events";
 import {
   BeliefIncentiveArm,
@@ -11,29 +15,305 @@ import {
   CommittedRevision,
   ObservedSignalEvent,
   SliderLogEvent,
+  SupplyMode,
 } from "@/types/experiment";
 
-export type TourTarget = "prior" | "payoff" | "mode" | "signals" | "forecast" | "choice" | "feedback";
+export type TourTarget =
+  | "prior"
+  | "prior-switch"
+  | "payoff"
+  | "mode"
+  | "signals"
+  | "signals-switch"
+  | "forecast"
+  | "forecast-bonus"
+  | "choice";
+
+const TOUR_ORDER: readonly TourTarget[] = [
+  "prior",
+  "prior-switch",
+  "payoff",
+  "mode",
+  "signals",
+  "signals-switch",
+  "forecast",
+  "forecast-bonus",
+  "choice",
+];
+
+export interface QuizSnapshot {
+  signals: ObservedSignalEvent[];
+  sliderPercent: number;
+  remainingSec?: string;
+  progressPct?: number;
+}
 
 interface DemoRound {
   winner: CardOption;
   focus?: TourTarget;
   guided: boolean;
+  hideNextButton?: boolean;
   onStart: () => void;
   onResult: () => void;
   onReplay: () => void;
+  onChangePriorB?: (priorB: 0.2 | 0.5 | 0.8) => void;
+  onChangeMode?: (mode: SupplyMode) => void;
 }
 
-// A demo has no participant identity. Only the study path records events or saves a choice.
+export function PriorBox({
+  lang,
+  priorBPct,
+  showNumberPrefix = true,
+}: {
+  lang: Lang;
+  priorBPct: number;
+  showNumberPrefix?: boolean;
+}) {
+  const t = TRANSLATIONS[lang].trial;
+  const priorAPct = 100 - priorBPct;
+  const priorACount = Math.round(priorAPct / 10);
+  return (
+    <section data-tour="prior" className="trial-panel flex flex-col justify-between">
+      <h3 className="trial-label">{showNumberPrefix && "① "}{t.priorTitle}</h3>
+      <div className="my-1 flex items-baseline justify-between">
+        <div className="flex items-baseline gap-2 text-blue-800">
+          <span className="text-base font-semibold">{t.cardA}</span>
+          <span className="text-2xl font-bold leading-tight">{priorAPct}%</span>
+        </div>
+        <div className="flex items-baseline gap-2 text-right text-red-800">
+          <span className="text-2xl font-bold leading-tight">{priorBPct}%</span>
+          <span className="text-base font-semibold">{t.cardB}</span>
+        </div>
+      </div>
+      <DeckPips countA={priorACount} className="my-1.5" />
+      <div className="flex h-2.5 overflow-hidden rounded-full" aria-hidden="true">
+        <div className="bg-blue-600" style={{ width: `${priorAPct}%` }} />
+        <div className="bg-red-600" style={{ width: `${priorBPct}%` }} />
+      </div>
+    </section>
+  );
+}
+
+export function BeliefBonusCard({
+  lang,
+  beliefIncentiveArm,
+  inert,
+  className = "",
+}: {
+  lang: Lang;
+  beliefIncentiveArm: BeliefIncentiveArm;
+  inert?: boolean;
+  className?: string;
+}) {
+  const t = TRANSLATIONS[lang].trial;
+  return (
+    <aside
+      data-tour="forecast-bonus"
+      data-tour-rail="forecast"
+      inert={inert}
+      className={`rounded-xl border border-indigo-200/90 bg-indigo-50/60 p-2.5 text-left shadow-2xs ${className}`}
+    >
+      <div className="text-xs font-extrabold text-indigo-950">{t.barRailTitle}</div>
+      <p className="mt-1 text-[11px] font-semibold leading-4 text-indigo-900">
+        {beliefIncentiveArm === "incentivized"
+          ? t.barRailIncHint(formatMoney(EXPERIMENT_CONFIG.beliefBonusAmount, lang))
+          : t.barRailFlatHint(formatMoney(EXPERIMENT_CONFIG.noIncentiveFlatBonus, lang))}
+      </p>
+    </aside>
+  );
+}
+
+export function ChoiceButtons({
+  lang,
+  disabled = false,
+  inert = false,
+  onChoose,
+}: {
+  lang: Lang;
+  disabled?: boolean;
+  inert?: boolean;
+  onChoose?: (card: CardOption) => void;
+}) {
+  const t = TRANSLATIONS[lang].trial;
+  return (
+    <div data-tour="choice" className="mt-3.5 grid grid-cols-2 gap-5" inert={inert}>
+      {(["A", "B"] as const).map((card) => (
+        <button
+          key={card}
+          type="button"
+          disabled={disabled}
+          onClick={() => onChoose?.(card)}
+          className={`h-13 cursor-pointer rounded-xl px-5 text-lg font-bold text-white shadow-xs transition disabled:opacity-60 ${
+            card === "A"
+              ? "bg-blue-600 hover:bg-blue-700"
+              : "bg-red-600 hover:bg-red-700"
+          }`}
+        >
+          {card === "A" ? t.chooseABtn : t.chooseBBtn}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function PayoffBox({
+  lang,
+  winPayoff,
+  lossPayoff,
+  showNumberPrefix = true,
+}: {
+  lang: Lang;
+  winPayoff: number;
+  lossPayoff: number;
+  showNumberPrefix?: boolean;
+}) {
+  const t = TRANSLATIONS[lang].trial;
+  return (
+    <section data-tour="payoff" className="trial-panel">
+      <h3 className="trial-label">
+        {showNumberPrefix && "② "}
+        {t.payoffTitle}
+      </h3>
+      <div className="my-2 grid grid-cols-2 gap-2.5">
+        <div className="flex items-center justify-between gap-1 rounded-lg bg-emerald-50 px-3.5 py-2.5 text-emerald-900">
+          <span className="text-sm font-semibold">{t.ifRight}</span>
+          <strong className="text-2xl">{formatMoney(winPayoff, lang)}</strong>
+        </div>
+        <div className="flex items-center justify-between gap-1 rounded-lg bg-slate-100 px-3.5 py-2.5 text-slate-800">
+          <span className="text-sm font-semibold">{t.ifWrong}</span>
+          <strong className="text-2xl">{formatMoney(lossPayoff, lang)}</strong>
+        </div>
+      </div>
+      <p className="text-sm leading-5 text-slate-600">{t.discountNote}</p>
+    </section>
+  );
+}
+
+export function ProbabilityBar({
+  lang,
+  displayPercent,
+  priorBPct,
+  disabled = false,
+  showNumberPrefix = true,
+  inert = false,
+  onSelectPercent,
+}: {
+  lang: Lang;
+  displayPercent: number;
+  priorBPct: number;
+  disabled?: boolean;
+  showNumberPrefix?: boolean;
+  inert?: boolean;
+  onSelectPercent: (value: number) => void;
+}) {
+  const t = TRANSLATIONS[lang].trial;
+  const trackRef = useRef<HTMLDivElement>(null);
+
+  return (
+    <div data-tour="forecast" inert={inert}>
+      <div className="grid grid-cols-[1fr_2.5fr_1fr] items-center gap-2">
+        <div className="text-blue-800">
+          <div className="text-sm sm:text-[15px] font-semibold">{t.cardAChance}</div>
+          <div className="text-3xl font-bold leading-tight">{100 - displayPercent}%</div>
+        </div>
+        <div className="text-center">
+          <h3 className="text-base font-bold text-slate-900">
+            {showNumberPrefix && "④ "}
+            {t.reportTitle}
+          </h3>
+          <p className="text-sm leading-5 text-slate-600">{t.reportSub}</p>
+        </div>
+        <div className="text-right text-red-800">
+          <div className="text-sm sm:text-[15px] font-semibold">{t.cardBChance}</div>
+          <div className="text-3xl font-bold leading-tight">{displayPercent}%</div>
+        </div>
+      </div>
+
+      <div className="forecast-scale">
+        <div className="forecast-positions h-6">
+          <span
+            className="forecast-start text-xs sm:text-[13px] font-medium text-slate-600"
+            style={{ left: `${priorBPct}%` }}
+          >
+            {t.priorMarkerLabel}
+          </span>
+        </div>
+        <div
+          ref={trackRef}
+          role="slider"
+          tabIndex={disabled ? -1 : 0}
+          aria-label={t.reportTitle}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={displayPercent}
+          aria-valuetext={`${t.cardA} ${100 - displayPercent}%, ${t.cardB} ${displayPercent}%`}
+          aria-disabled={disabled || undefined}
+          onKeyDown={(e) => {
+            if (e.key !== "Tab") e.preventDefault();
+          }}
+          onDragStart={(e) => e.preventDefault()}
+          onPointerDown={(e) => {
+            if (disabled || !e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
+            const track = trackRef.current;
+            if (!track) return;
+            const rect = track.getBoundingClientRect();
+            const halfThumb = 19; // matches 38px thumb in .forecast-scale
+            const usable = rect.width - halfThumb * 2;
+            const ratio = usable > 0 ? (e.clientX - (rect.left + halfThumb)) / usable : 0.5;
+            const value = Math.round(Math.max(0, Math.min(1, ratio)) * 100);
+            onSelectPercent(value);
+          }}
+          className={`relative flex h-11 w-full select-none items-center touch-manipulation ${
+            disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+          }`}
+        >
+          <div
+            aria-hidden="true"
+            className="h-[22px] w-full rounded-full"
+            style={{
+              background: "linear-gradient(90deg, #2563eb 0%, #94a3b8 50%, #dc2626 100%)",
+              boxShadow: "inset 0 1px 3px rgba(15, 23, 42, 0.22)",
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0"
+            style={{ left: "19px", right: "19px" }}
+          >
+            <div
+              className="absolute top-1/2 size-[38px] -translate-x-1/2 -translate-y-1/2 rounded-full border-4 border-slate-900 bg-white shadow-[0_3px_8px_rgba(15,23,42,0.3)] transition-[left] duration-100 ease-out"
+              style={{ left: `${displayPercent}%` }}
+            />
+          </div>
+        </div>
+        <div className="forecast-positions h-7 text-xs sm:text-[13px] font-semibold text-slate-600">
+          {[t.tick100A, t.tick75A, t.tick50, t.tick75B, t.tick100B].map((label, i) => (
+            <span className="forecast-tick" key={i} style={{ left: `${i * 25}%` }}>
+              {label}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Only a study round has a participant ID. Tour and preview rounds run entirely in memory.
+export type ScheduledRound = { trial: ClientTrial } & (
+  | { participantId: string; previewWinner?: never }
+  | { participantId?: never; previewWinner: CardOption }
+);
+
 type TrialRunnerProps = {
   lang: Lang;
   beliefIncentiveArm: BeliefIncentiveArm;
-  trial: ClientTrial;
   totalInBlock: number;
+  practiceOverview?: string;
   onTrialFinished: () => void;
 } & (
-  | { participantId: string; demo?: never }
-  | { participantId?: never; demo: DemoRound }
+  | (ScheduledRound & { demo?: never; snapshot?: never })
+  | { trial: ClientTrial; participantId?: never; previewWinner?: never; demo: DemoRound; snapshot?: never }
+  | { trial: ClientTrial; participantId?: never; previewWinner?: never; demo?: never; snapshot: QuizSnapshot }
 );
 
 interface FeedbackState {
@@ -50,25 +330,35 @@ export default function TrialRunner({
   beliefIncentiveArm,
   trial,
   totalInBlock,
+  practiceOverview,
   onTrialFinished,
   demo,
+  previewWinner,
+  snapshot,
 }: TrialRunnerProps) {
   const { trial: t, instructions: guide } = TRANSLATIONS[lang];
-  const isDemo = !!demo;
+  const localWinner = demo?.winner ?? previewWinner;
+  const simulated = localWinner !== undefined || Boolean(snapshot);
+  const hasRail = Boolean(demo);
+  const railGrid = hasRail ? "grid grid-cols-1 gap-3 md:grid-cols-[140px_minmax(0,1fr)]" : "";
+  const railMainCol = hasRail ? "md:col-start-2 " : "";
   const focus = demo?.focus;
-  const freezeIllustration = demo?.guided && focus !== "signals";
-  const [hasStarted, setHasStarted] = useState(demo?.guided ?? false);
-  const [sliderPercent, setSliderPercent] = useState(Math.round(trial.priorB * 100));
-  const [signalsObserved, setSignalsObserved] = useState<ObservedSignalEvent[]>([]);
-  const [nextSignalProgressPct, setNextSignalProgressPct] = useState(0);
+  const tourIdx = focus ? TOUR_ORDER.indexOf(focus) : -1;
+  const showPriorSwitch = !demo?.guided || tourIdx >= 1;
+  const showSignalsSwitch = !demo?.guided || tourIdx >= 5;
+  const showForecastBonus = !demo?.guided || tourIdx >= 7;
+  const showChoiceBonus = !demo?.guided || tourIdx >= 8;
+  const freezeIllustration = Boolean(snapshot) || (demo?.guided && focus !== "signals" && focus !== "signals-switch");
+  const [hasStarted, setHasStarted] = useState(Boolean(demo) || Boolean(snapshot));
+  const [sliderPercent, setSliderPercent] = useState(snapshot ? snapshot.sliderPercent : Math.round(trial.priorB * 100));
+  const [signalsObserved, setSignalsObserved] = useState<ObservedSignalEvent[]>(snapshot ? snapshot.signals : []);
+  const [nextSignalProgressPct, setNextSignalProgressPct] = useState(snapshot?.progressPct ?? 0);
   const [nextSignalRemainingSec, setNextSignalRemainingSec] = useState(
-    ((trial.refreshIntervalMs ?? 1000) / 1000).toFixed(1)
+    snapshot?.remainingSec ?? ((trial.refreshIntervalMs ?? 1000) / 1000).toFixed(1)
   );
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  // While dragging, only the preview changes. The previous report stays in effect.
-  const [draftPercent, setDraftPercent] = useState<number | null>(null);
 
   const trialStartPerfRef = useRef<number>(0);
   const signalsObservedRef = useRef<ObservedSignalEvent[]>([]);
@@ -82,32 +372,27 @@ export default function TrialRunner({
   const getActiveElapsedMs = (at = performance.now()) =>
     Math.max(0, Math.round(at - trialStartPerfRef.current));
 
-  // Reset per-round state whenever `trial` changes
-  useEffect(() => {
-    if (isDemo) return;
-    trialStartPerfRef.current = 0;
-    hasEndedRef.current = false;
-    decisionActiveTimeRef.current = null;
-    trialEventsRef.current = null;
-    signalsObservedRef.current = [];
-    sliderEventsRef.current = [];
-    committedRevisionsRef.current = [];
-    lastCommittedRef.current = trial.priorB;
-    setDraftPercent(null);
-    setHasStarted(false);
-    setSliderPercent(Math.round(trial.priorB * 100));
-    setSignalsObserved([]);
-    setNextSignalProgressPct(0);
-    setNextSignalRemainingSec(
-      ((trial.refreshIntervalMs ?? 1000) / 1000).toFixed(1)
-    );
-    setFeedback(null);
-    setErrorMsg(null);
-    setSubmitting(false);
-  }, [trial, isDemo]);
+  const buffer = useSignalBuffer(trial, participantId, signalsObserved.length, !!feedback);
+  const buffering = !simulated && signalsObserved.length >= buffer.length;
+  const lastTickRef = useRef(0);
+
+  // Both supply modes share the same observed prefix, timestamps and payout count.
+  const revealSignal = useCallback((arrivedAtMs: number) => {
+    const current = signalsObservedRef.current;
+    let signal = buffer[current.length];
+    if (localWinner) {
+      signal = Math.random() < trial.signalDiagnosticity
+        ? localWinner : localWinner === "A" ? "B" : "A";
+    }
+    if (!signal) return false;
+    const updated = [...current, { step: current.length + 1, signal, arrivedAtMs }];
+    signalsObservedRef.current = updated;
+    setSignalsObserved(updated);
+    return true;
+  }, [buffer, localWinner, trial.signalDiagnosticity]);
 
   useEffect(() => {
-    if (isDemo) return;
+    if (simulated) return;
 
     const onVisibility = () => {
       trialEventsRef.current?.record(
@@ -130,7 +415,7 @@ export default function TrialRunner({
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("pagehide", onPageHide);
     };
-  }, [isDemo]);
+  }, [simulated]);
 
   // Start automatic signal timer & smooth countdown bar ONLY after Start Round is clicked
   useEffect(() => {
@@ -140,43 +425,23 @@ export default function TrialRunner({
     }
 
     const intervalMs = trial.refreshIntervalMs;
-    // The illustrated board moves only on the signal tip. A full demo uses Start Round.
-    if (demo?.guided) {
-      trialStartPerfRef.current = performance.now() - signalsObservedRef.current.length * intervalMs;
+    // Tour and demo rounds start active on mount without the ready-gate click.
+    if (demo) {
+      trialStartPerfRef.current = performance.now();
+      lastTickRef.current = 0;
     }
     const pollerId = window.setInterval(() => {
       if (hasEndedRef.current) return;
-      const currentCount = signalsObservedRef.current.length;
-      if (currentCount >= trial.signals.length) {
-        setNextSignalProgressPct(100);
-        setNextSignalRemainingSec("0.0");
-        window.clearInterval(pollerId);
-        return;
-      }
-
       const activeMs = Math.max(0, performance.now() - trialStartPerfRef.current);
-      const prevTargetMs = currentCount * intervalMs;
-      const nextTargetMs = (currentCount + 1) * intervalMs;
+      const prevTargetMs = lastTickRef.current;
+      const nextTargetMs = prevTargetMs + intervalMs;
 
       if (activeMs >= nextTargetMs) {
-        const nextStep = currentCount + 1;
-        const nextEvent: ObservedSignalEvent = {
-          step: nextStep,
-          signal: trial.signals[currentCount],
-          arrivedAtMs: Math.round(activeMs),
-        };
-        const updated = [...signalsObservedRef.current, nextEvent];
-        signalsObservedRef.current = updated;
-        setSignalsObserved(updated);
-
-        if (updated.length >= trial.signals.length) {
-          setNextSignalProgressPct(100);
-          setNextSignalRemainingSec("0.0");
-          window.clearInterval(pollerId);
-        } else {
-          setNextSignalProgressPct(0);
-          setNextSignalRemainingSec((intervalMs / 1000).toFixed(1));
-        }
+        if (!revealSignal(Math.round(activeMs))) return;
+        // Never release a burst of missed signals after suspension or a slow refill.
+        lastTickRef.current = Math.max(nextTargetMs, activeMs - 50);
+        setNextSignalProgressPct(0);
+        setNextSignalRemainingSec((intervalMs / 1000).toFixed(1));
       } else {
         const elapsedInCycle = Math.min(
           intervalMs,
@@ -194,15 +459,15 @@ export default function TrialRunner({
     return () => {
       window.clearInterval(pollerId);
     };
-  }, [hasStarted, trial, freezeIllustration, demo?.guided, feedback]);
+  }, [hasStarted, trial, freezeIllustration, demo?.guided, feedback, revealSignal]);
 
   const handleStartRound = () => {
     if (trialEventsRef.current || hasStarted) return;
     const startedAt = performance.now();
     trialStartPerfRef.current = startedAt;
-    if (demo) {
+    if (participantId === undefined) {
       setHasStarted(true);
-      demo.onStart();
+      demo?.onStart();
       return;
     }
     trialEventsRef.current = createTrialEventRecorder(
@@ -218,23 +483,14 @@ export default function TrialRunner({
 
   const handleDrawSelfPacedSignal = () => {
     if (freezeIllustration || !hasStarted || hasEndedRef.current || feedback) return;
-    const currentCount = signalsObservedRef.current.length;
-    if (currentCount >= trial.signals.length) return;
-    const nextEvent: ObservedSignalEvent = {
-      step: currentCount + 1,
-      signal: trial.signals[currentCount],
-      arrivedAtMs: getActiveElapsedMs(),
-    };
-    const updated = [...signalsObservedRef.current, nextEvent];
-    signalsObservedRef.current = updated;
-    setSignalsObserved(updated);
+    revealSignal(getActiveElapsedMs());
   };
 
   const logSliderEvent = (
     eventType: SliderLogEvent["eventType"],
     percentVal: number
   ) => {
-    if (isDemo || !hasStarted || hasEndedRef.current) return;
+    if (simulated || !hasStarted || hasEndedRef.current) return;
     const prob = Number((percentVal / 100).toFixed(2));
     const tMs = getActiveElapsedMs();
     const signalStep = signalsObservedRef.current.length;
@@ -259,21 +515,19 @@ export default function TrialRunner({
   const submitFinalDecision = async (chosenCard: CardOption) => {
     if (!hasStarted || hasEndedRef.current || submitting || (focus && focus !== "choice")) return;
 
-    if (demo) {
+    if (localWinner) {
       hasEndedRef.current = true;
       const count = signalsObservedRef.current.length;
-      const isCorrect = chosenCard === demo.winner;
-      const amount = EXPERIMENT_CONFIG.choiceTrialBudget +
-        (isCorrect ? trial.stakeAmount : 0) - count * trial.costPerSignal;
-      setDraftPercent(null);
+      const isCorrect = chosenCard === localWinner;
+      const amount = choicePayoff(trial, count, isCorrect);
       setFeedback({
-        trueState: demo.winner,
+        trueState: localWinner,
         chosenCard,
         isCorrect,
-        choiceNetPayoff: Number(amount.toFixed(2)),
+        choiceNetPayoff: amount,
         signalsCount: count,
       });
-      demo.onResult();
+      demo?.onResult();
       return;
     }
 
@@ -286,7 +540,6 @@ export default function TrialRunner({
     decisionActiveTimeRef.current = stoppingTimeMs;
     setSubmitting(true);
     setErrorMsg(null);
-    setDraftPercent(null);
 
     try {
       const res = await fetch("/api/trial/save", {
@@ -334,15 +587,17 @@ export default function TrialRunner({
     }
   };
 
-  const countA = signalsObserved.filter((s) => s.signal === "A").length;
-  const countB = signalsObserved.filter((s) => s.signal === "B").length;
+  const signalAccuracy = `${Math.round(trial.signalDiagnosticity * 100)}%`;
   const priorAPct = Math.round((1 - trial.priorB) * 100);
   const priorBPct = Math.round(trial.priorB * 100);
-  const displayPercent = draftPercent ?? sliderPercent;
-  const signalCostTotal = signalsObserved.length * trial.costPerSignal;
-  const netWinPayoff =
-    EXPERIMENT_CONFIG.choiceTrialBudget + trial.stakeAmount - signalCostTotal;
-  const netLossPayoff = EXPERIMENT_CONFIG.choiceTrialBudget - signalCostTotal;
+  const priorACount = Math.round(priorAPct / 10);
+  const displayPercent = sliderPercent;
+  const deckOptions: readonly (0.2 | 0.5 | 0.8)[] = [0.2, 0.5, 0.8];
+  const modeOptions: readonly SupplyMode[] = ["fast", "slow", "self_paced"];
+  const onChangePriorB = feedback ? undefined : demo?.onChangePriorB;
+  const onChangeMode = feedback ? undefined : demo?.onChangeMode;
+  const netWinPayoff = choicePayoff(trial, signalsObserved.length, true);
+  const netLossPayoff = choicePayoff(trial, signalsObserved.length, false);
 
   const supplyModeLabel =
     trial.supplyMode === "fast"
@@ -351,22 +606,23 @@ export default function TrialRunner({
       ? t.supplySlow
       : t.supplySelfPaced;
 
-  const supplyBadgeClass =
-    trial.supplyMode === "fast"
-      ? "bg-amber-50 text-amber-900 border border-amber-200"
-      : trial.supplyMode === "slow"
-      ? "bg-indigo-50 text-indigo-900 border border-indigo-200"
-      : "bg-teal-50 text-teal-900 border border-teal-200";
-
-  const allSignalsArrived = signalsObserved.length >= trial.signals.length;
+  const railOptionClass = (isActive: boolean, interactive: boolean) =>
+    `flex items-center ${interactive ? "justify-center" : "justify-between"} gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+      isActive
+        ? interactive
+          ? "border-indigo-700 bg-indigo-700 text-white shadow-2xs"
+          : "border-indigo-600 bg-indigo-50 text-indigo-950 ring-1 ring-indigo-500/70"
+        : interactive
+          ? "border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/60 cursor-pointer"
+          : "border-slate-200/80 bg-white/70 text-slate-400"
+    }`;
 
   return (
-    <div className="trial-board mx-auto max-w-4xl tabular-nums">
-      {/* Compact Top Bar: Round Progress + Speed on Left, Quiet Constant Rules on Right */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 shadow-2xs">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className={`trial-board mx-auto tabular-nums ${hasRail ? "max-w-[1256px]" : "max-w-[1104px]"}`}>
+      <div className={railGrid}>
+        <div className={`${railMainCol}flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs`}>
           <span
-            className={`rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wide ${
+            className={`rounded-full px-3.5 py-1 text-sm font-bold uppercase tracking-wide ${
               trial.isPractice
                 ? "bg-amber-100 text-amber-900"
                 : "bg-slate-900 text-white"
@@ -376,251 +632,246 @@ export default function TrialRunner({
               ? t.practiceBadge(trial.trialIndex, totalInBlock)
               : t.mainBadge(trial.trialIndex, totalInBlock))}
           </span>
-          <span data-tour="mode"
-            className={`rounded-full px-3 py-1 text-xs font-bold ${supplyBadgeClass}`}
-          >
-            {supplyModeLabel}
-          </span>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
-            {t.accuracyQuietBadge(Math.round(trial.signalDiagnosticity * 100))}
-          </span>
-          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
-            {beliefIncentiveArm === "incentivized"
-              ? t.beliefBonusInc
-              : t.beliefBonusFlat(
-                  formatMoney(EXPERIMENT_CONFIG.noIncentiveFlatBonus, lang)
-                )}
+          <span className="rounded-full bg-emerald-50 px-3 py-1 text-sm font-semibold text-emerald-900">
+            {t.basePayBadge(formatMoney(EXPERIMENT_CONFIG.basePay, lang))}
           </span>
         </div>
       </div>
 
-      <div className="grid gap-[var(--trial-gap)] md:grid-cols-2">
-        <section data-tour="prior" className="trial-panel flex flex-col justify-between">
-          <h3 className="trial-label">{t.priorTitle}</h3>
-          <div className="my-1.5 flex justify-between">
-            <div className="text-blue-800">
-              <span className="text-sm font-semibold">{t.cardA}</span>
-              <div className="text-2xl font-bold leading-tight">{priorAPct}%</div>
-            </div>
-            <div className="text-right text-red-800">
-              <span className="text-sm font-semibold">{t.cardB}</span>
-              <div className="text-2xl font-bold leading-tight">{priorBPct}%</div>
-            </div>
-          </div>
-          <div className="flex h-2.5 overflow-hidden rounded-full" aria-hidden="true">
-            <div className="bg-blue-600" style={{ width: `${priorAPct}%` }} />
-            <div className="bg-red-600" style={{ width: `${priorBPct}%` }} />
-          </div>
-        </section>
+      {/* Row 1: Optional Left Deck Switcher Rail (Tour/Demo only) + Box ① & Box ② */}
+      <div className={hasRail ? `${railGrid} md:items-center` : ""}>
+        {hasRail && (
+          <aside
+            data-tour="prior-switch"
+            data-tour-rail="prior"
+            inert={!showPriorSwitch || (!!focus && focus !== "prior-switch")}
+            aria-label={t.priorTitle}
+            className={`flex flex-wrap gap-1.5 rounded-xl border border-slate-200/90 bg-white/90 p-2 shadow-2xs md:flex-col ${
+              !showPriorSwitch ? "invisible pointer-events-none" : focus === "prior-switch" ? "relative z-1" : ""
+            }`}
+          >
+            {!onChangePriorB && (
+              <p className="w-full text-[11px] font-bold leading-tight text-slate-500">
+                {t.railFixedHint}
+              </p>
+            )}
+            {deckOptions.map((optPriorB) => {
+              const optCountA = Math.round((1 - optPriorB) * 10);
+              const isActive = Math.abs(trial.priorB - optPriorB) < 0.01;
+              const cls = railOptionClass(isActive, Boolean(onChangePriorB));
+              return onChangePriorB ? (
+                <button
+                  key={optPriorB}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => {
+                    if (!isActive) onChangePriorB(optPriorB);
+                  }}
+                  className={cls}
+                >
+                  <span>{t.deckOption(optCountA)}</span>
+                </button>
+              ) : (
+                <div key={optPriorB} className={cls}>
+                  <span>{t.deckOption(optCountA)}</span>
+                  {isActive && (
+                    <span className="shrink-0 rounded bg-indigo-700 px-1 py-0.5 text-[10px] font-bold leading-none text-white">
+                      {t.assignedTag}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </aside>
+        )}
 
-        <section data-tour="payoff" className="trial-panel">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="trial-label">{t.payoffTitle}</h3>
-            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-              {trial.stakeLevel === "high"
-                ? t.stakeBadgeHigh(formatMoney(trial.stakeAmount, lang))
-                : t.stakeBadgeLow(formatMoney(trial.stakeAmount, lang))}
-            </span>
-          </div>
-          <div className="my-2 grid grid-cols-2 gap-2">
-            <div className="flex items-center justify-between gap-1 rounded-lg bg-emerald-50 px-3 py-2 text-emerald-900">
-              <span className="text-xs font-semibold">{t.ifRight}</span>
-              <strong className="text-xl">{formatMoney(netWinPayoff, lang)}</strong>
-            </div>
-            <div className="flex items-center justify-between gap-1 rounded-lg bg-slate-100 px-3 py-2 text-slate-800">
-              <span className="text-xs font-semibold">{t.ifWrong}</span>
-              <strong className="text-xl">{formatMoney(netLossPayoff, lang)}</strong>
-            </div>
-          </div>
-          <p className="text-[13px] leading-5 text-slate-600">
-            {t.feeSubline(formatMoney(trial.costPerSignal, lang), signalsObserved.length, trial.signals.length)}
-          </p>
-        </section>
+        <div className="grid gap-[var(--trial-gap)] md:grid-cols-2">
+          <PriorBox
+            lang={lang}
+            priorBPct={priorBPct}
+            showNumberPrefix={!demo?.guided}
+          />
+
+          <PayoffBox
+            lang={lang}
+            winPayoff={netWinPayoff}
+            lossPayoff={netLossPayoff}
+            showNumberPrefix={!demo?.guided}
+          />
+        </div>
       </div>
 
       {/* Per-Round Ready Gate (Shown before participant starts the signal timer) */}
       {!hasStarted && !feedback ? (
-        <div className="rounded-2xl border border-slate-200 bg-white px-6 py-8 text-center shadow-xs space-y-4">
-          <div className="mx-auto inline-flex items-center gap-2 rounded-full bg-slate-100 px-3.5 py-1 text-xs font-bold text-slate-700">
-            <span>{supplyModeLabel}</span>
-          </div>
-          <h3 className="text-lg font-extrabold text-slate-900">
-            {t.readyGateTitle}
-          </h3>
-          <p className="mx-auto max-w-lg text-sm leading-relaxed text-slate-600">
-            {t.readyGateSub}
-          </p>
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={handleStartRound}
-              className="rounded-xl bg-slate-900 px-8 py-3.5 text-base font-bold text-white shadow-xs hover:bg-slate-800 cursor-pointer"
-            >
-              {t.startRoundBtn}
-            </button>
+        <div className={railGrid}>
+          <div className={`${railMainCol}rounded-2xl border border-slate-200 bg-white px-6 py-8 text-center shadow-xs space-y-4`}>
+            {practiceOverview && (
+              <p className="inline-block rounded-lg bg-amber-50 px-3.5 py-2 text-base font-semibold text-amber-900">
+                {practiceOverview}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-base font-semibold text-slate-700">
+              <span>{supplyModeLabel}</span>
+              <span className="border-l border-slate-300 pl-3">{t.signalAccuracy} {signalAccuracy}</span>
+            </div>
+            <h3 className="text-xl font-extrabold text-slate-900">
+              {t.readyGateTitle}
+            </h3>
+            <p className="mx-auto max-w-xl text-base leading-relaxed text-slate-600">
+              {trial.isPractice ? guide.practiceReady : t.readyGateSub}
+            </p>
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={handleStartRound}
+                className="rounded-xl bg-slate-900 px-9 py-4 text-lg font-bold text-white shadow-xs hover:bg-slate-800 cursor-pointer"
+              >
+                {t.startRoundBtn}
+              </button>
+            </div>
           </div>
         </div>
       ) : (
         <>
-          <section data-tour="signals" className="trial-panel" aria-label={t.signalHistory} inert={!!focus && focus !== "signals"}>
-            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-              <div className="flex items-center gap-2 text-blue-800">
-                <span className="text-sm font-semibold">③ {t.signalsForA}</span>
-                <strong className="text-2xl">{countA}</strong>
-              </div>
-
-              <div className="flex h-11 w-60 max-w-[32vw] items-center justify-center text-center">
-                {feedback ? null : allSignalsArrived ? (
-                  <span className="text-sm font-semibold text-slate-700">{t.maxSignalsReached}</span>
-                ) : trial.supplyMode === "self_paced" ? (
-                  <button
-                    type="button"
-                    onClick={handleDrawSelfPacedSignal}
-                    disabled={submitting}
-                    className="h-full w-full cursor-pointer rounded-xl border border-indigo-300 bg-indigo-50 text-sm font-bold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
-                  >
-                    {t.drawNextSignal(formatMoney(trial.costPerSignal, lang))}
-                  </button>
-                ) : (
-                  <div className="w-full px-2">
-                    <div className="text-[13px] font-semibold text-slate-700">
-                      {t.nextSignalIn(nextSignalRemainingSec)}
-                    </div>
-                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-200">
-                      <div
-                        className="h-full rounded-full bg-slate-700"
-                        style={{ width: `${nextSignalProgressPct}%` }}
-                      />
-                    </div>
-                  </div>
+          {/* Row 2: Optional Left Signal Mode Switcher Rail (Tour/Demo only) + Box ③ */}
+          <div className={hasRail ? `${railGrid} md:items-center` : ""}>
+            {hasRail && (
+              <aside
+                data-tour="signals-switch"
+                data-tour-rail="signals"
+                inert={!showSignalsSwitch || (!!focus && focus !== "signals-switch")}
+                aria-label={guide.demoModes}
+                className={`flex flex-wrap gap-1.5 rounded-xl border border-slate-200/90 bg-white/90 p-2 shadow-2xs md:flex-col ${
+                  !showSignalsSwitch ? "invisible pointer-events-none" : focus === "signals-switch" ? "relative z-1" : ""
+                }`}
+              >
+                {!onChangeMode && (
+                  <p className="w-full text-[11px] font-bold leading-tight text-slate-500">
+                    {t.railFixedHint}
+                  </p>
                 )}
-              </div>
+                {modeOptions.map((id) => {
+                  const isActive = trial.supplyMode === id;
+                  const label = guide.modes[id];
+                  const cls = railOptionClass(isActive, Boolean(onChangeMode));
+                  return onChangeMode ? (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => {
+                        if (id !== trial.supplyMode) onChangeMode(id);
+                      }}
+                      className={cls}
+                    >
+                      <span>{label}</span>
+                    </button>
+                  ) : (
+                    <div key={id} className={cls}>
+                      <span>{label}</span>
+                      {isActive && (
+                        <span className="shrink-0 rounded bg-indigo-700 px-1 py-0.5 text-[10px] font-bold leading-none text-white">
+                          {t.assignedTag}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </aside>
+            )}
 
-              <div className="flex items-center justify-end gap-2 text-red-800">
-                <strong className="text-2xl">{countB}</strong>
-                <span className="text-sm font-semibold">{t.signalsForB}</span>
-              </div>
-            </div>
-
-            {/* Reserve every position, including the status line, from the first frame. */}
-            <ol className="signal-grid" aria-label={t.signalHistory}>
-              {Array.from({ length: trial.signals.length }, (_, i) => {
-                const event = signalsObserved[i];
-                const latest = !feedback && i === signalsObserved.length - 1;
-                return (
-                  <li
-                    key={i}
-                    aria-hidden={!event}
-                    aria-current={latest ? "step" : undefined}
-                    className={!event
-                      ? "border-slate-200 bg-slate-50 text-slate-400"
-                      : event.signal === "A"
-                        ? "border-blue-200 bg-blue-50 text-blue-800"
-                        : "border-red-200 bg-red-50 text-red-800"}
-                  >
-                    <span className="text-[11px]">#{i + 1}</span>
-                    <strong>{event?.signal}</strong>
-                  </li>
-                );
-              })}
-            </ol>
-            <p className="mt-2 text-center text-[13px] leading-5 text-slate-600">
-              {feedback ? t.signalHistory : allSignalsArrived
-                ? t.allSignalsDoneBanner(trial.signals.length)
-                : signalsObserved.length === 0 ? t.zeroSignals : t.signalOrder}
-            </p>
-          </section>
-
-          {!feedback ? (
-            <section className="trial-panel">
-              <div data-tour="forecast" inert={!!focus && focus !== "forecast"}>
-                <div className="grid grid-cols-[1fr_2.5fr_1fr] items-center gap-2">
-                  <div className="text-blue-800">
-                    <div className="text-[13px] font-semibold">{t.cardAChance}</div>
-                    <div className="text-2xl font-bold leading-tight">{100 - displayPercent}%</div>
-                  </div>
-                  <div className="text-center">
-                    <h3 className="text-sm font-bold text-slate-900">④ {t.reportTitle}</h3>
-                    <p className="text-[13px] leading-5 text-slate-600">
-                      {draftPercent === null ? t.reportSub : t.effectiveReport(100 - sliderPercent, sliderPercent)}
-                    </p>
-                  </div>
-                  <div className="text-right text-red-800">
-                    <div className="text-[13px] font-semibold">{t.cardBChance}</div>
-                    <div className="text-2xl font-bold leading-tight">{displayPercent}%</div>
-                  </div>
+            <SignalPanel
+              lang={lang}
+              signals={signalsObserved}
+              accuracy={signalAccuracy}
+              feedback={!!feedback}
+              guided={demo?.guided}
+              inert={!!focus && focus !== "signals"}
+            >
+            {feedback ? null : buffering ? (
+              <span className="text-base font-semibold text-slate-700">{t.loadingSignals}</span>
+            ) : trial.supplyMode === "self_paced" ? (
+              <button
+                type="button"
+                onClick={handleDrawSelfPacedSignal}
+                data-guide-pulse={focus === "signals" && signalsObserved.length === 0 || undefined}
+                disabled={submitting}
+                className="h-full w-full cursor-pointer rounded-xl border border-indigo-300 bg-indigo-50 text-base font-bold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
+              >
+                {t.drawNextSignal}
+              </button>
+            ) : (
+              <div className="w-full px-2">
+                <div className="text-sm font-semibold text-slate-700">
+                  {t.nextSignalIn(nextSignalRemainingSec)}
                 </div>
-
-                <div className="forecast-scale">
-                  <div className="forecast-positions h-5">
-                    <span className="forecast-start text-xs text-slate-600" style={{ left: `${priorBPct}%` }}>
-                      {t.priorMarkerLabel}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    aria-label={t.reportTitle}
-                    aria-valuetext={`${t.cardA} ${100 - displayPercent}%, ${t.cardB} ${displayPercent}%`}
-                    value={displayPercent}
-                    disabled={submitting}
-                    onKeyDown={(e) => { if (e.key !== "Tab") e.preventDefault(); }}
-                    onPointerDown={(e) => {
-                      if (!e.isPrimary || e.button !== 0) return;
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      logSliderEvent("drag_start", sliderPercent);
-                      setDraftPercent(sliderPercent);
-                    }}
-                    onChange={(e) => {
-                      const value = Number(e.currentTarget.value);
-                      setDraftPercent(value);
-                      logSliderEvent("move", value);
-                    }}
-                    onPointerUp={(e) => {
-                      if (!e.isPrimary || e.button !== 0) return;
-                      const value = Number(e.currentTarget.value);
-                      logSliderEvent("commit", value);
-                      setSliderPercent(value);
-                      setDraftPercent(null);
-                    }}
-                    onPointerCancel={() => setDraftPercent(null)}
-                    onLostPointerCapture={() => setDraftPercent(null)}
-                    className="belief-slider block"
+                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full rounded-full bg-slate-700"
+                    style={{ width: `${nextSignalProgressPct}%` }}
                   />
-                  <div className="forecast-positions h-6 text-xs font-semibold text-slate-600">
-                    {[t.tick100A, t.tick75A, t.tick50, t.tick75B, t.tick100B].map((label, i) => (
-                      <span className="forecast-tick" key={i} style={{ left: `${i * 25}%` }}>
-                        {label}
-                      </span>
-                    ))}
-                  </div>
                 </div>
               </div>
+            )}
+            </SignalPanel>
+          </div>
 
-              <div data-tour="choice" className="mt-3 grid grid-cols-2 gap-5" inert={!!focus && focus !== "choice"}>
-                {(["A", "B"] as const).map((card) => (
-                  <button
-                    key={card}
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => submitFinalDecision(card)}
-                    className="h-12 cursor-pointer rounded-xl bg-slate-800 px-4 text-base font-bold text-white hover:bg-slate-900 disabled:opacity-60"
-                  >
-                    {card === "A" ? t.chooseABtn : t.chooseBBtn}
-                  </button>
-                ))}
+          {/* Row 3: Optional Left Bonus Hint Cards (Tour/Demo only) + Box ④ */}
+          <div className={hasRail ? `${railGrid} md:items-stretch` : ""}>
+            {hasRail && !feedback && (
+              <div className="flex flex-col justify-between gap-2.5 py-1">
+                <BeliefBonusCard
+                  lang={lang}
+                  beliefIncentiveArm={beliefIncentiveArm}
+                  inert={!showForecastBonus || (!!focus && focus !== "forecast-bonus")}
+                  className={!showForecastBonus ? "invisible pointer-events-none" : focus === "forecast-bonus" ? "relative z-1" : ""}
+                />
+
+                <aside
+                  data-tour-rail="choice"
+                  inert={!showChoiceBonus || (!!focus && focus !== "choice")}
+                  className={`rounded-xl border border-emerald-200/90 bg-emerald-50/65 p-2.5 text-left shadow-2xs ${
+                    !showChoiceBonus ? "invisible pointer-events-none" : ""
+                  }`}
+                >
+                  <div className="text-xs font-extrabold text-emerald-950">{t.payoffTitle}</div>
+                  <p className="mt-1 text-[11px] font-bold leading-4 text-emerald-900">
+                    {t.ifRight} {formatMoney(netWinPayoff, lang)}
+                  </p>
+                  <p className="text-[11px] font-semibold leading-4 text-slate-600">
+                    {t.ifWrong} {formatMoney(netLossPayoff, lang)} · {t.choiceRailNote}
+                  </p>
+                </aside>
               </div>
-              {errorMsg && <p role="alert" className="mt-2 text-sm text-red-800">{errorMsg}</p>}
+            )}
+            {!feedback ? (
+              <section className={`${railMainCol}trial-panel`}>
+              <ProbabilityBar
+                lang={lang}
+                displayPercent={displayPercent}
+                priorBPct={priorBPct}
+                disabled={submitting}
+                showNumberPrefix={!demo?.guided}
+                inert={!!focus && focus !== "forecast"}
+                onSelectPercent={(value) => {
+                  setSliderPercent(value);
+                  logSliderEvent("commit", value);
+                }}
+              />
+
+              <ChoiceButtons
+                lang={lang}
+                disabled={submitting}
+                inert={!!focus && focus !== "choice"}
+                onChoose={submitFinalDecision}
+              />
+              {errorMsg && <p role="alert" className="mt-2 text-base text-red-800">{errorMsg}</p>}
             </section>
           ) : (
-            <div data-tour="feedback" className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs text-center space-y-4">
+            <div data-tour="feedback" className={`${railMainCol}rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs text-center space-y-4`}>
               <div
-                className={`mx-auto inline-flex rounded-full px-4 py-1 text-sm font-bold ${
+                className={`mx-auto inline-flex rounded-full px-4 py-1 text-base font-bold ${
                   feedback.isCorrect
                     ? "bg-emerald-100 text-emerald-800"
                     : "bg-rose-100 text-rose-800"
@@ -628,10 +879,10 @@ export default function TrialRunner({
               >
                 {feedback.isCorrect ? t.feedbackCorrect : t.feedbackIncorrect}
               </div>
-              <h3 className="text-lg font-bold text-slate-900">
+              <h3 className="text-xl font-bold text-slate-900">
                 {t.feedbackHeadline(feedback.trueState, feedback.chosenCard)}
               </h3>
-              <p className="text-sm text-slate-600">
+              <p className="text-base text-slate-600">
                 {t.feedbackSignals} <strong>{feedback.signalsCount}</strong> |{" "}
                 {t.feedbackNetPayoff}{" "}
                 <strong className="text-slate-900">
@@ -642,24 +893,27 @@ export default function TrialRunner({
               <div className={demo ? "flex flex-wrap items-center justify-center gap-3" : undefined}>
                 {demo && (
                   <button type="button" onClick={demo.onReplay}
-                    className="cursor-pointer rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-800 hover:bg-slate-50">
+                    className="cursor-pointer rounded-xl border border-slate-300 px-5 py-3 text-base font-bold text-slate-800 hover:bg-slate-50">
                     {guide.retryDemo}
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={onTrialFinished}
-                  className="rounded-xl bg-slate-900 px-6 py-3 text-sm font-bold text-white hover:bg-slate-800 cursor-pointer"
-                >
-                  {demo ? guide.toPay : trial.isPractice && trial.trialIndex === totalInBlock
-                    ? t.nextFinishPractice
-                    : !trial.isPractice && trial.trialIndex === totalInBlock
-                    ? t.nextViewSummary
-                    : t.nextRound}
-                </button>
+                {!demo?.hideNextButton && (
+                  <button
+                    type="button"
+                    onClick={onTrialFinished}
+                    className="rounded-xl bg-slate-900 px-6 py-3.5 text-base font-bold text-white hover:bg-slate-800 cursor-pointer"
+                  >
+                    {demo ? guide.toPay : trial.isPractice && trial.trialIndex === totalInBlock
+                      ? t.nextFinishPractice
+                      : !trial.isPractice && trial.trialIndex === totalInBlock
+                      ? previewWinner ? guide.finishPreview : t.nextViewSummary
+                      : t.nextRound}
+                  </button>
+                )}
               </div>
             </div>
           )}
+          </div>
         </>
       )}
     </div>

@@ -1,7 +1,8 @@
 import type {
   ParticipantRecord, PayoutSummary, SavedTrialRecord,
 } from "@/types/experiment";
-import { computeBayesianPosteriorB, isBsrWin } from "@/lib/bayesian";
+import { posteriorFromBalance, isBsrWin } from "@/lib/bayesian";
+import { discountedPrize } from "@/lib/choice";
 import { exportParticipants, exportTrialEvents, exportTrials, participantSummaries } from "@/lib/storage";
 
 function csvCell(value: unknown): string {
@@ -79,6 +80,8 @@ async function* participantRows() {
       choiceTrialSignalsCount: s?.choiceTrialSignalsCount,
       choiceTrialStake: s?.choiceTrialStake,
       choiceTrialSignalCostTotal: s?.choiceTrialSignalCostTotal,
+      choiceTrialDiscountFactor: s?.choiceTrialDiscountFactor,
+      choiceTrialPrizeAtStop: s?.choiceTrialPrizeAtStop,
       ...bsrFields(s),
     };
   }
@@ -86,13 +89,22 @@ async function* participantRows() {
 
 const conditionKeys = [
   "conditionId", "repSet", "priorStrength", "favoredCard", "priorB", "signalDiagnosticity",
-  "supplyMode", "refreshIntervalMs", "stakeLevel", "stakeAmount", "costPerSignal", "trueState",
+  "supplyMode", "refreshIntervalMs", "stakeArm", "stakeLevel", "stakeAmount",
+  "payoffRule", "discountFactor", "costPerSignal", "trueState",
 ] as const;
+
+function prizeAt(t: SavedTrialRecord, step: number) {
+  return t.discountFactor == null ? null : discountedPrize(t.stakeAmount, t.discountFactor, step);
+}
 
 async function* scheduleRows() {
   for await (const p of exportParticipants()) {
     for (const t of p.trialSchedule) {
-      yield { ...t, participantId: p.id, beliefIncentiveArm: p.beliefIncentiveArm, signalsGenerated: t.signals };
+      yield {
+        ...t, participantId: p.id, beliefIncentiveArm: p.beliefIncentiveArm,
+        payoffRule: t.discountFactor == null ? "linear" : "multiplicative",
+        signalsGenerated: t.signals,
+      };
     }
   }
 }
@@ -112,14 +124,19 @@ async function* trialRows() {
     const belief = selected(s?.beliefTrialIndex);
     const b = t.signalsObserved.filter(x => x.signal === "B").length;
     const a = t.signalsObservedCount - b;
+    const prizeAtStop = prizeAt(t, t.signalsObservedCount);
     yield {
       ...t,
       committedRevisionsCount: t.committedRevisions.length,
       sliderEventsCount: t.sliderEvents.length,
       beliefIncentiveArm: person?.beliefIncentiveArm,
       signalsACount: a, signalsBCount: b, netSignalsB: b - a,
-      signalCostTotal: Number((t.costPerSignal * t.signalsObservedCount).toFixed(4)),
-      relativeSignalCost: t.stakeAmount > 0 ? t.costPerSignal / t.stakeAmount : null,
+      payoffRule: t.discountFactor == null ? "linear" : "multiplicative",
+      prizeBeforeDiscount: t.discountFactor == null ? null : t.stakeAmount,
+      prizeAtStop,
+      prizeReductionTotal: prizeAtStop == null ? null : Number((t.stakeAmount - prizeAtStop).toFixed(2)),
+      signalCostTotal: t.costPerSignal == null ? null : Number((t.costPerSignal * t.signalsObservedCount).toFixed(4)),
+      relativeSignalCost: t.costPerSignal != null && t.stakeAmount > 0 ? t.costPerSignal / t.stakeAmount : null,
       firstRevisionMs: t.committedRevisions[0]?.tMs,
       lastRevisionMs: t.committedRevisions.at(-1)?.tMs,
       choiceReportMismatch: t.finalReport === 0.5 ? null : (t.finalReport > 0.5) !== (t.chosenCard === "B"),
@@ -137,15 +154,17 @@ const trialKeys = ["participantId", "trialIndex", "isPractice", "attemptId"] as 
 function trialKey(t: SavedTrialRecord) {
   return {
     participantId: t.participantId, trialIndex: t.trialIndex,
-    isPractice: t.isPractice, attemptId: t.attemptId, trialId: t.id,
+    isPractice: t.isPractice, attemptId: t.attemptId, trialId: t.id, stakeArm: t.stakeArm,
   };
 }
 
 // Use the recorded step for events that share a rounded millisecond with a signal.
 function posteriors(t: SavedTrialRecord) {
-  return [t.priorB, ...t.signalsObserved.map((_, i) =>
-    computeBayesianPosteriorB(t.priorB, t.signalsObserved.slice(0, i + 1), t.signalDiagnosticity)
-  )];
+  let balance = 0;
+  return [t.priorB, ...t.signalsObserved.map(s => {
+    balance += s.signal === "B" ? 1 : -1;
+    return posteriorFromBalance(t.priorB, balance, t.signalDiagnosticity);
+  })];
 }
 
 async function* signalRows() {
@@ -153,7 +172,7 @@ async function* signalRows() {
     const posterior = posteriors(t);
     const key = trialKey(t);
     for (const signal of t.signalsObserved) {
-      yield { ...key, ...signal, bayesianB: posterior[signal.step] };
+      yield { ...key, ...signal, bayesianB: posterior[signal.step], remainingPrize: prizeAt(t, signal.step) };
     }
   }
 }
@@ -177,6 +196,7 @@ async function* revisionRows() {
         ...key, sequence: i + 1, ...revision, previousValue,
         change: Number((revision.value - previousValue).toFixed(4)),
         bayesianB: posterior[revision.signalStep],
+        remainingPrize: prizeAt(t, revision.signalStep),
       };
       previousValue = revision.value;
     }
@@ -187,11 +207,12 @@ export function downloadCsv(table: string, limit?: number) {
   switch (table) {
     case "participants":
       return csv(table, participantRows(), [
-        "id", "externalId", "platform", "language", "studyId", "sessionId", "beliefIncentiveArm",
+        "id", "externalId", "platform", "language", "studyId", "sessionId", "beliefIncentiveArm", "stakeArm",
         "quizAttempts", "completedAt", "basePay", "choiceBonus", "beliefBonus", "totalPay", "createdAt",
         "consentAcceptedAt", "choiceBonusTrialIndex", "beliefBonusTrialIndex",
         "choiceTrialIndex", "choiceTrialChosenCard", "choiceTrialTrueState", "choiceTrialCorrect",
-        "choiceTrialSignalsCount", "choiceTrialStake", "choiceTrialSignalCostTotal", ...bsrKeys,
+        "choiceTrialSignalsCount", "choiceTrialStake", "choiceTrialSignalCostTotal",
+        "choiceTrialDiscountFactor", "choiceTrialPrizeAtStop", ...bsrKeys,
         "prngSeed", "trialSchedule", "payoutSummary",
       ]);
     case "trials":
@@ -201,6 +222,7 @@ export function downloadCsv(table: string, limit?: number) {
         "mismatchGuardCount", "mismatchConfirmed", "isCorrect", "choiceNetPayoff", "bayesianFinalB",
         "committedRevisionsCount", "committedRevisions", "signalsObserved", "sliderEvents", "createdAt",
         "id", "signalsGenerated", "beliefIncentiveArm", "sliderEventsCount",
+        "prizeBeforeDiscount", "prizeAtStop", "prizeReductionTotal",
         "signalsACount", "signalsBCount", "netSignalsB", "signalCostTotal", "relativeSignalCost",
         "firstRevisionMs", "lastRevisionMs", "choiceReportMismatch",
         "isChoiceBonusTrial", "isBeliefBonusTrial", "choiceBonus", "beliefBonus", ...bsrKeys,
@@ -215,12 +237,12 @@ export function downloadCsv(table: string, limit?: number) {
         "participantId", "trialIndex", "isPractice", "beliefIncentiveArm", ...conditionKeys, "signalsGenerated",
       ]);
     case "signals":
-      return csv(table, signalRows(), [...trialKeys, "trialId", "step", "signal", "arrivedAtMs", "bayesianB"]);
+      return csv(table, signalRows(), [...trialKeys, "trialId", "stakeArm", "step", "signal", "arrivedAtMs", "bayesianB", "remainingPrize"]);
     case "slider_events":
-      return csv(table, sliderRows(), [...trialKeys, "trialId", "sequence", "tMs", "eventType", "value", "signalStep"]);
+      return csv(table, sliderRows(), [...trialKeys, "trialId", "stakeArm", "sequence", "tMs", "eventType", "value", "signalStep"]);
     case "committed_revisions":
       return csv(table, revisionRows(), [
-        ...trialKeys, "trialId", "sequence", "tMs", "value", "signalStep", "previousValue", "change", "bayesianB",
+        ...trialKeys, "trialId", "stakeArm", "sequence", "tMs", "value", "signalStep", "previousValue", "change", "bayesianB", "remainingPrize",
       ]);
     default:
       return Response.json({ error: "Unknown CSV table" }, { status: 400, headers: { "Cache-Control": "no-store" } });

@@ -1,9 +1,10 @@
 export type CardOption = "A" | "B";
 export type SupplyMode = "fast" | "slow" | "self_paced";
 export type StakeLevel = "low" | "high";
+export type StakeArm = "lower" | "higher";
 export type BeliefIncentiveArm = "incentivized" | "no_incentive";
 export type PlatformSource = "prolific" | "lab" | "direct";
-export type ExperimentLanguage = "en" | "ja";
+export type ExperimentLanguage = "en" | "ja" | "zh";
 
 export interface PlannedTrial {
   trialIndex: number; // 1-based within practice or main block
@@ -18,10 +19,12 @@ export interface PlannedTrial {
   refreshIntervalMs: number | null;
   stakeLevel: StakeLevel;
   stakeAmount: number;
-  costPerSignal: number;
+  stakeArm?: StakeArm | null;
+  discountFactor?: number | null; // Absent for legacy linear-fee rounds.
+  costPerSignal: number | null;
   // Server-only ground truth (stripped before sending to browser)
   trueState: CardOption;
-  signals: CardOption[]; // Pre-generated 20 signals
+  signals: CardOption[]; // First buffer for streamed rounds, full sequence on legacy schedules
 }
 
 export type ClientTrial = Omit<PlannedTrial, "trueState">;
@@ -117,7 +120,9 @@ export interface SavedTrialRecord {
   refreshIntervalMs: number | null;
   stakeLevel: StakeLevel;
   stakeAmount: number;
-  costPerSignal: number;
+  stakeArm?: StakeArm | null;
+  discountFactor?: number | null; // Absent for legacy linear-fee rounds.
+  costPerSignal: number | null;
   trueState: CardOption;
   signalsGenerated: CardOption[];
   signalsObservedCount: number;
@@ -143,7 +148,9 @@ export interface PayoutSummary {
   choiceTrialCorrect: boolean;
   choiceTrialSignalsCount: number;
   choiceTrialStake: number;
-  choiceTrialSignalCostTotal: number;
+  choiceTrialSignalCostTotal: number | null;
+  choiceTrialDiscountFactor?: number | null;
+  choiceTrialPrizeAtStop?: number | null;
   choiceBonus: number;
   beliefIncentiveArm: BeliefIncentiveArm;
   beliefTrialIndex: number | null;
@@ -164,6 +171,7 @@ export interface ParticipantRecord {
   studyId: string | null;
   sessionId: string | null;
   beliefIncentiveArm: BeliefIncentiveArm;
+  stakeArm?: StakeArm | null;
   prngSeed: string;
   trialSchedule: PlannedTrial[];
   quizAttempts: number;

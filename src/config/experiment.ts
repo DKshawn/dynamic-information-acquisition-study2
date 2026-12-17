@@ -7,23 +7,12 @@ export const EXPERIMENT_CONFIG = {
   // Fixed participation fee
   basePay: 2.0,
 
-  // Trial-level choice parameters (selected 1 main trial at random)
-  // Choice payoff = trialBudget + (correct ? stake : 0) - nSignals * costPerSignal
-  // Having trialBudget >= maxSignals * highCostPerSignal ensures choice payoff is always >= 0
-  // while keeping marginal signal cost strictly linear in both win and loss outcomes.
-  choiceTrialBudget: 2.4,
-  stakes: {
-    low: {
-      label: "Low Stake",
-      amount: 2.0,
-      costPerSignal: 0.04, // 2.0% of stake per signal
-    },
-    high: {
-      label: "High Stake",
-      amount: 6.0,
-      costPerSignal: 0.12, // 2.0% of stake per signal
-    },
+  // Participant-level prize menu, independent of the forecast incentive.
+  stakeMenus: {
+    lower: { low: 3, high: 6 },
+    higher: { low: 6, high: 12 },
   },
+  discountFactor: 0.978, // Applied once per displayed signal, never per second.
 
   // Belief-elicitation bonus (cross-randomized between participants)
   // Incentivized arm: BSR draw on a separate randomly chosen trial & random instant t*
@@ -34,7 +23,7 @@ export const EXPERIMENT_CONFIG = {
   // Signal environment (Two-State, Two-Action with high diagnosticity)
   signalDiagnosticity: 0.7, // P(signal = trueState | trueState)
   priorStrengths: [0.5, 0.8] as const,
-  maxSignalsPerTrial: 20,
+  signalBatchSize: 32, // Transport buffer, refilled until the participant chooses.
 
   // Supply regimes (within-subject)
   supplyModes: {

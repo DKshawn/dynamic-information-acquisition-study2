@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { EXPERIMENT_CONFIG } from "@/config/experiment";
+import { choicePayoff } from "@/lib/choice";
+import { signalAt } from "@/lib/signal-stream";
 import { computeBayesianPosteriorB } from "@/lib/bayesian";
 import { isUuid } from "@/lib/trial-events";
 import {
@@ -104,7 +105,7 @@ export async function POST(req: NextRequest) {
 
     if (
       !Array.isArray(body.signalsObserved) ||
-      body.signalsObserved.length > planned.signals.length
+      (planned.discountFactor == null && body.signalsObserved.length > planned.signals.length)
     ) {
       return NextResponse.json(
         { error: "Invalid signalsObserved payload" },
@@ -115,12 +116,14 @@ export async function POST(req: NextRequest) {
     const validatedSignals: ObservedSignalEvent[] = [];
     for (let i = 0; i < body.signalsObserved.length; i++) {
       const ev = body.signalsObserved[i];
+      const signal = planned.signals[i] ?? signalAt(participant.prngSeed, planned, i + 1);
       if (
         !ev ||
         ev.step !== i + 1 ||
-        ev.signal !== planned.signals[i] ||
+        ev.signal !== signal ||
         !Number.isFinite(Number(ev.arrivedAtMs)) ||
-        Number(ev.arrivedAtMs) < 0
+        Number(ev.arrivedAtMs) < (validatedSignals[i - 1]?.arrivedAtMs ?? 0) ||
+        Number(ev.arrivedAtMs) > stoppingTimeMsRaw
       ) {
         return NextResponse.json(
           { error: "signalsObserved does not match server schedule" },
@@ -129,7 +132,7 @@ export async function POST(req: NextRequest) {
       }
       validatedSignals.push({
         step: i + 1,
-        signal: planned.signals[i],
+        signal,
         arrivedAtMs: Math.round(Number(ev.arrivedAtMs)),
       });
     }
@@ -160,7 +163,7 @@ export async function POST(req: NextRequest) {
         tMs < 0 ||
         !Number.isInteger(step) ||
         step < 0 ||
-        step > planned.signals.length
+        step > nObserved
       ) {
         return NextResponse.json(
           { error: "Invalid sliderEvents entry" },
@@ -188,7 +191,7 @@ export async function POST(req: NextRequest) {
         tMs < 0 ||
         !Number.isInteger(step) ||
         step < 0 ||
-        step > planned.signals.length
+        step > nObserved
       ) {
         return NextResponse.json(
           { error: "Invalid committedRevisions entry" },
@@ -203,13 +206,7 @@ export async function POST(req: NextRequest) {
     }
 
     const isCorrect = body.chosenCard === planned.trueState;
-    const choiceNetPayoff = Number(
-      (
-        EXPERIMENT_CONFIG.choiceTrialBudget +
-        (isCorrect ? planned.stakeAmount : 0) -
-        nObserved * planned.costPerSignal
-      ).toFixed(2)
-    );
+    const choiceNetPayoff = choicePayoff(planned, nObserved, isCorrect);
     const bayesianFinalB = computeBayesianPosteriorB(
       planned.priorB,
       validatedSignals,
@@ -231,9 +228,12 @@ export async function POST(req: NextRequest) {
       refreshIntervalMs: planned.refreshIntervalMs,
       stakeLevel: planned.stakeLevel,
       stakeAmount: planned.stakeAmount,
+      stakeArm: planned.stakeArm,
+      discountFactor: planned.discountFactor,
       costPerSignal: planned.costPerSignal,
       trueState: planned.trueState,
-      signalsGenerated: planned.signals,
+      signalsGenerated: nObserved > planned.signals.length
+        ? validatedSignals.map(s => s.signal) : planned.signals,
       signalsObservedCount: nObserved,
       signalsObserved: validatedSignals,
       sliderEvents: validatedSliderEvents,

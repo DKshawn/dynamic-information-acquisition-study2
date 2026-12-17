@@ -33,15 +33,36 @@ body {
 }
 
 .trial-label {
-  @apply text-[13px] font-bold text-slate-700;
+  @apply text-[15px] font-bold text-slate-700;
 }
 
 .signal-grid {
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
-  grid-auto-rows: clamp(30px, 4.8vh, 42px);
-  gap: 6px;
+  --cell: clamp(32px, 5vh, 44px);
+  --cell-gap: 6px;
+  grid-auto-rows: var(--cell);
+  height: calc(2 * var(--cell) + var(--cell-gap));
+  gap: var(--cell-gap);
   margin-top: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  align-content: start;
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 transparent;
+  background: #f8fafc;
+  border-radius: 8px;
+}
+
+/* Single-row signal tray inside the Step 3 bag demo keeps the entire tour above the fold */
+[data-source-demo] .signal-grid {
+  height: calc(var(--cell) + 2px);
+  margin-top: 6px;
+}
+
+@media (max-width: 760px) {
+  .signal-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 
 .signal-grid li {
@@ -90,7 +111,7 @@ body {
 @media (max-height: 680px) {
   .trial-board { --trial-gap: 6px; }
   .trial-page { padding-block: 4px; }
-  .signal-grid { margin-top: 4px; gap: 4px; }
+  .signal-grid { margin-top: 4px; --cell-gap: 4px; }
   .trial-panel { padding-block: 6px; }
 }
 
@@ -158,7 +179,7 @@ input[type="range"].belief-slider::-moz-range-thumb:active {
 
 /* Instruction-only frame. The highlighted region is the actual trial component. */
 .guide-shell {
-  max-width: 912px;
+  max-width: 1280px;
   margin-inline: auto;
 }
 .guide-shell > ol {
@@ -168,10 +189,32 @@ input[type="range"].belief-slider::-moz-range-thumb:active {
   border-radius: 14px;
 }
 .guide-shell button:enabled { cursor: pointer; }
+.goal-card {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: clamp(76px, 13vh, 108px);
+  aspect-ratio: 3 / 4;
+  border-width: 1px;
+  border-radius: 14px;
+  font-size: clamp(36px, 6vh, 52px);
+  font-weight: 800;
+  box-shadow: inset 0 0 0 5px white, 0 5px 12px rgb(15 23 42 / 0.08);
+}
+.goal-card::before, .goal-card::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+.goal-card::before { top: 14px; left: 14px; }
+.goal-card::after { bottom: 14px; right: 14px; }
 .guide-stage {
   position: relative;
   isolation: isolate;
-  padding: 8px;
+  padding: 12px;
 }
 .guide-stage .trial-board {
   --trial-gap: clamp(6px, calc(2vh - 7px), 14px);
@@ -180,22 +223,56 @@ input[type="range"].belief-slider::-moz-range-thumb:active {
 .guide-hole {
   position: absolute;
   border-radius: 16px;
-  box-shadow: 0 0 0 2px white, 0 0 0 5px #818cf8, 0 0 0 200vmax rgb(15 23 42 / 0.67);
+  box-shadow: 0 0 0 2px white, 0 0 0 10px #22c55e, 0 0 0 200vmax rgb(15 23 42 / 0.67);
 }
-/* Keep the fee display above the shade, with the same outline as the signal grid. */
-.guide-stage[data-tour-step="signals"] {
-  --pair-ring: 0 0 0 1px white, 0 0 0 3px #818cf8;
+/* Keep linked payoff/choice elements bright above the shade with matching green outlines. */
+.guide-stage:is([data-tour-step="signals"], [data-tour-step="payoff"]) {
+  --pair-ring: 0 0 0 2px white, 0 0 0 8px #22c55e;
 }
 .guide-stage[data-tour-step="signals"] [data-tour="payoff"] {
   position: relative;
   z-index: 1;
   box-shadow: var(--pair-ring);
 }
-.guide-stage[data-tour-step="signals"] .guide-hole {
+.guide-stage[data-tour-step="payoff"] [data-tour="choice"] {
+  position: relative;
+  z-index: 1;
+  border-radius: 14px;
+  padding: 6px;
+  margin-inline: -6px;
+  margin-bottom: -6px;
+  background: white;
+  box-shadow: var(--pair-ring);
+}
+.guide-stage:is([data-tour-step="signals"], [data-tour-step="payoff"]) .guide-hole {
   box-shadow: var(--pair-ring), 0 0 0 200vmax rgb(15 23 42 / 0.67);
 }
+.guide-choice-hint {
+  position: absolute;
+  z-index: 2;
+  visibility: hidden;
+  transform: translate(-50%, -100%);
+  background: white;
+  color: #15803d;
+  padding: 8px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 8px 20px rgb(15 23 42 / .2);
+}
+.guide-choice-hint svg {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  color: white;
+  filter: drop-shadow(0 2px 3px rgb(15 23 42 / .35));
+}
 /* Reserve the prior panel's space without leaving just one card visible beside the note. */
-.guide-stage[data-tour-step="signals"] [data-tour="prior"] {
+.guide-stage[data-tour-step="signals"] [data-tour="prior"],
+.guide-stage[data-tour-step="signals"] [data-tour-rail="prior"] {
   visibility: hidden;
 }
 .guide-fee-hint {
@@ -210,8 +287,8 @@ input[type="range"].belief-slider::-moz-range-thumb:active {
   color: #312e81;
   padding: 12px 16px;
   border-radius: 12px;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 15px;
+  line-height: 22px;
   font-weight: 600;
   text-wrap: balance;
   box-shadow: 0 8px 20px rgb(15 23 42 / .16);
@@ -255,30 +332,49 @@ input[type="range"].belief-slider::-moz-range-thumb:active {
   top: 100%;
   transform: translateX(-50%) rotate(180deg);
 }
+/* Draw attention to the first self-paced signal during the tour only. */
+.guide-stage button[data-guide-pulse] {
+  background: #4338ca;
+  border-color: #4338ca;
+  color: white;
+  box-shadow: 0 0 0 3px #c7d2fe;
+}
 @media (prefers-reduced-motion: no-preference) {
+  .guide-stage button[data-guide-pulse] {
+    animation: guide-draw-pulse 1.4s ease-in-out 3;
+  }
+  @keyframes guide-draw-pulse {
+    50% { background: #312e81; box-shadow: 0 0 0 6px rgb(99 102 241 / 0.45); }
+  }
   .guide-tip { animation: guide-appear .16s ease-out; }
   @keyframes guide-appear { from { opacity: 0; } to { opacity: 1; } }
 }
 
-/* Keep both choice buttons visible in the embedded desktop preview. */
+/* Formal experiment screen preview below each comprehension quiz card. */
+.quiz-stage .trial-board {
+  --trial-gap: 10px;
+  --panel-y: 10px;
+}
+
+/* Keep the signals, slider and choices together in narrow desktop windows. */
 @media (min-width: 600px) and (max-width: 767px) {
   .guide-shell > ol { padding: 6px 10px; gap: 8px; }
   .guide-shell > ol > li { font-size: 12px; gap: 6px; white-space: nowrap; }
-  .guide-stage .trial-board { --panel-y: 6px; --trial-gap: 7px; }
-  .guide-stage .trial-panel { padding-inline: 12px; }
-  .guide-stage .trial-board > :has(> [data-tour="prior"]) {
+  :is(.guide-stage, .trial-page) .trial-board { --panel-y: 6px; --trial-gap: 7px; }
+  :is(.guide-stage, .trial-page) .trial-panel { padding-inline: 12px; }
+  :is(.guide-stage, .trial-page) .trial-board > :has(> [data-tour="prior"]) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .guide-stage [data-tour="forecast"] > .grid {
+  :is(.guide-stage, .trial-page) [data-tour="forecast"] > .grid {
     grid-template-columns: minmax(134px, 1fr) minmax(0, 2.1fr) minmax(134px, 1fr);
   }
-  .guide-stage [data-tour="payoff"] .trial-label { font-size: 12px; }
-  .guide-stage [data-tour="payoff"] .trial-label + span { padding-inline: 5px; }
-  .guide-stage [data-tour="payoff"] > .grid > div { padding-inline: 6px; }
-  .guide-stage [data-tour="payoff"] strong { font-size: 17px; }
-  .guide-stage [data-tour="payoff"] > p { font-size: 12px; }
-  .guide-stage [data-tour="choice"] button { padding-inline: 6px; font-size: 14px; }
-  .guide-stage .signal-grid li { gap: 3px; }
+  :is(.guide-stage, .trial-page) [data-tour="payoff"] .trial-label { font-size: 12px; }
+  :is(.guide-stage, .trial-page) [data-tour="payoff"] .trial-label + span { padding-inline: 5px; }
+  :is(.guide-stage, .trial-page) [data-tour="payoff"] > .grid > div { padding-inline: 6px; }
+  :is(.guide-stage, .trial-page) [data-tour="payoff"] strong { font-size: 17px; }
+  :is(.guide-stage, .trial-page) [data-tour="payoff"] > p { font-size: 12px; }
+  :is(.guide-stage, .trial-page) [data-tour="choice"] button { padding-inline: 6px; font-size: 14px; }
+  :is(.guide-stage, .trial-page) .signal-grid li { gap: 3px; }
 }
 @media (max-height: 745px), (max-width: 767px) {
   .guide-shell > ol { padding-block: 6px; }

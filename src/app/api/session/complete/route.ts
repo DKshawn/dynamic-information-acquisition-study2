@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
+import { choicePayoff } from "@/lib/choice";
 import { EXPERIMENT_CONFIG } from "@/config/experiment";
 import { computeBsrScore, getReportAtTime, isBsrWin } from "@/lib/bayesian";
 import {
@@ -40,7 +41,7 @@ export async function POST(req: NextRequest) {
     // 1. Randomly pick 1 main trial for Choice Bonus
     const choicePickPos = crypto.randomInt(0, mainTrials.length);
     const choiceTrial = mainTrials[choicePickPos];
-    const choiceSignalCostTotal = Number(
+    const choiceSignalCostTotal = choiceTrial.costPerSignal == null ? null : Number(
       (choiceTrial.signalsObservedCount * choiceTrial.costPerSignal).toFixed(2)
     );
     const choiceBonus = Number(Math.max(0, choiceTrial.choiceNetPayoff).toFixed(2));
@@ -94,6 +95,9 @@ export async function POST(req: NextRequest) {
       choiceTrialSignalsCount: choiceTrial.signalsObservedCount,
       choiceTrialStake: choiceTrial.stakeAmount,
       choiceTrialSignalCostTotal: choiceSignalCostTotal,
+      choiceTrialDiscountFactor: choiceTrial.discountFactor ?? null,
+      choiceTrialPrizeAtStop: choiceTrial.discountFactor == null ? null
+        : choicePayoff(choiceTrial, choiceTrial.signalsObservedCount, true),
       choiceBonus,
       beliefIncentiveArm: participant.beliefIncentiveArm,
       beliefTrialIndex,

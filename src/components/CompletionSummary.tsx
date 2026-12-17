@@ -27,7 +27,7 @@ export default function CompletionSummary({
     (platform === "prolific" || EXPERIMENT_CONFIG.platformMode === "prolific");
 
   return (
-    <div className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-8 shadow-sm space-y-6">
+    <div className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white p-8 shadow-sm space-y-6">
       <div className="text-center space-y-2 border-b border-slate-100 pb-5">
         <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold uppercase tracking-wider text-emerald-800">
           {t.badge}
@@ -39,15 +39,15 @@ export default function CompletionSummary({
         </p>
       </div>
 
-      <div className="space-y-3 text-sm">
-        <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3 border border-slate-200">
+      <div className="space-y-3 text-base">
+        <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3.5 border border-slate-200">
           <span className="font-medium text-slate-700">{t.basePay}</span>
           <span className="font-bold text-slate-900">
             {formatMoney(payout.basePay, lang)}
           </span>
         </div>
 
-        <div className="rounded-xl bg-slate-50 px-4 py-3 border border-slate-200 space-y-1">
+        <div className="rounded-xl bg-slate-50 px-4 py-3.5 border border-slate-200 space-y-1">
           <div className="flex items-center justify-between">
             <span className="font-medium text-slate-700">
               {t.choiceBonusTitle(payout.choiceTrialIndex)}
@@ -56,17 +56,17 @@ export default function CompletionSummary({
               {formatMoney(payout.choiceBonus, lang)}
             </span>
           </div>
-          <p className="text-xs text-slate-500">
+          <p className="text-sm text-slate-500">
             {t.choiceBonusSub(
               payout.choiceTrialChosenCard,
               payout.choiceTrialTrueState,
               payout.choiceTrialSignalsCount,
-              formatMoney(payout.choiceTrialSignalCostTotal, lang)
+              formatMoney(payout.choiceTrialStake, lang)
             )}
           </p>
         </div>
 
-        <div className="rounded-xl bg-slate-50 px-4 py-3 border border-slate-200 space-y-1">
+        <div className="rounded-xl bg-slate-50 px-4 py-3.5 border border-slate-200 space-y-1">
           <div className="flex items-center justify-between">
             <span className="font-medium text-slate-700">
               {payout.beliefIncentiveArm === "incentivized"
@@ -79,7 +79,7 @@ export default function CompletionSummary({
           </div>
           {payout.beliefIncentiveArm === "incentivized" &&
             payout.bsrScore != null && payout.bsrRandomDraw != null && (
-              <p className="text-xs text-slate-500">
+              <p className="text-sm text-slate-500">
                 {t.beliefBonusSub(
                   (payout.beliefEvalTimeMs! / 1000).toFixed(2),
                   Math.round((payout.beliefReportAtEval ?? 0) * 100),
@@ -91,7 +91,7 @@ export default function CompletionSummary({
         </div>
 
         <div className="flex items-center justify-between rounded-xl bg-slate-900 px-5 py-4 text-white">
-          <span className="text-base font-bold">{t.totalEarnings}</span>
+          <span className="text-lg font-bold">{t.totalEarnings}</span>
           <span className="text-2xl font-extrabold">
             {formatMoney(payout.totalPay, lang)}
           </span>
@@ -102,13 +102,13 @@ export default function CompletionSummary({
         <div className="pt-2 text-center">
           <a
             href={completionUrl}
-            className="inline-block rounded-xl bg-emerald-600 px-6 py-3 text-sm font-bold text-white hover:bg-emerald-700"
+            className="inline-block rounded-xl bg-emerald-600 px-6 py-3.5 text-base font-bold text-white hover:bg-emerald-700"
           >
             {t.returnProlific}
           </a>
         </div>
       ) : (
-        <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-center text-sm text-blue-950">
+        <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-center text-base text-blue-950">
           {t.savedNote(participantId.slice(0, 8))}
         </div>
       )}

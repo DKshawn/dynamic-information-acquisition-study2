@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import { generateParticipantSchedule } from "@/lib/bayesian";
+import { generateTrialPlan } from "@/lib/bayesian";
+import { parseLang } from "@/lib/i18n";
+import { signalBatch } from "@/lib/signal-stream";
 import { createParticipant, isSupabaseConfigured } from "@/lib/storage";
 import {
   BeliefIncentiveArm,
@@ -8,6 +10,7 @@ import {
   ExperimentLanguage,
   ParticipantRecord,
   PlatformSource,
+  StakeArm,
 } from "@/types/experiment";
 
 export async function POST(req: NextRequest) {
@@ -24,7 +27,7 @@ export async function POST(req: NextRequest) {
     const platformRaw = String(body.platform || "direct");
     const platform: PlatformSource =
       platformRaw === "prolific" || platformRaw === "lab" ? platformRaw : "direct";
-    const language: ExperimentLanguage = body.language === "ja" ? "ja" : "en";
+    const language: ExperimentLanguage = parseLang(body.language);
 
     const studyId = body.studyId ? String(body.studyId).slice(0, 128) : null;
     const sessionId = body.sessionId ? String(body.sessionId).slice(0, 128) : null;
@@ -40,9 +43,15 @@ export async function POST(req: NextRequest) {
         ? "incentivized"
         : "no_incentive";
 
+    const requestedStakes = process.env.NODE_ENV === "development" ? body.stakeOverride : undefined;
+    const stakeArm: StakeArm = requestedStakes === "lower" || requestedStakes === "higher"
+      ? requestedStakes : crypto.randomInt(0, 2) === 0 ? "lower" : "higher";
+
     const participantId = crypto.randomUUID();
     const prngSeed = `${participantId}-${crypto.randomBytes(6).toString("hex")}`;
-    const trialSchedule = generateParticipantSchedule(prngSeed);
+    const trialSchedule = generateTrialPlan(prngSeed, stakeArm).map((trial) => ({
+      ...trial, signals: signalBatch(prngSeed, trial, 0),
+    }));
 
     const record: ParticipantRecord = {
       id: participantId,
@@ -52,6 +61,7 @@ export async function POST(req: NextRequest) {
       studyId,
       sessionId,
       beliefIncentiveArm,
+      stakeArm,
       prngSeed,
       trialSchedule,
       quizAttempts: 0,
@@ -71,6 +81,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       participantId,
       beliefIncentiveArm,
+      stakeArm,
       storageMode: isSupabaseConfigured() ? "supabase" : "local_preview",
       trials: clientTrials,
     });

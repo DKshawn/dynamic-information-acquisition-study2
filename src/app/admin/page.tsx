@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { formatMoney } from "@/lib/i18n";
 import { Download } from "lucide-react";
 import type { RecordedTrialEvent } from "@/types/experiment";
 import type { listInspectorData } from "@/lib/storage";
@@ -302,7 +303,8 @@ export default function AdminPage() {
                     <th className="py-2 pr-3">External ID</th>
                     <th className="py-2 pr-3">Platform</th>
                     <th className="py-2 pr-3">Lang</th>
-                    <th className="py-2 pr-3">Arm</th>
+                    <th className="py-2 pr-3">Forecast</th>
+                    <th className="py-2 pr-3">Stakes</th>
                     <th className="py-2 pr-3">Quiz Att.</th>
                     <th className="py-2 pr-3">Status</th>
                     <th className="py-2 pr-3">Total Pay</th>
@@ -317,6 +319,7 @@ export default function AdminPage() {
                       <td className="py-2 pr-3">{p.platform}</td>
                       <td className="py-2 pr-3">{p.language ?? "en"}</td>
                       <td className="py-2 pr-3">{p.beliefIncentiveArm}</td>
+                      <td className="py-2 pr-3">{p.stakeArm ?? "Legacy"}</td>
                       <td className="py-2 pr-3">{p.quizAttempts}</td>
                       <td className="py-2 pr-3">
                         {p.completedAt ? (
@@ -332,9 +335,7 @@ export default function AdminPage() {
                       <td className="py-2 pr-3 font-semibold">
                         {p.totalPay != null
                           ? p.language === "ja"
-                            ? `$${p.totalPay.toFixed(2)} (¥${Math.round(
-                                p.totalPay * 150
-                              ).toLocaleString("en-US")})`
+                            ? `$${p.totalPay.toFixed(2)} (${formatMoney(p.totalPay, "ja")})`
                             : `$${p.totalPay.toFixed(2)}`
                           : "—"}
                       </td>

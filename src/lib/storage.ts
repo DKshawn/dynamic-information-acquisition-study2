@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
+import { parseLang } from "@/lib/i18n";
 import fs from "fs/promises";
 import path from "path";
 import {
@@ -73,6 +74,7 @@ export async function createParticipant(
         study_id: record.studyId,
         session_id: record.sessionId,
         belief_incentive_arm: record.beliefIncentiveArm,
+        stake_arm: record.stakeArm,
         prng_seed: record.prngSeed,
         trial_schedule: record.trialSchedule,
         quiz_attempts: record.quizAttempts,
@@ -212,6 +214,8 @@ export async function saveTrialRecord(record: SavedTrialRecord): Promise<void> {
       refresh_interval_ms: record.refreshIntervalMs,
       stake_level: record.stakeLevel,
       stake_amount: record.stakeAmount,
+      stake_arm: record.stakeArm,
+      discount_factor: record.discountFactor,
       cost_per_signal: record.costPerSignal,
       true_state: record.trueState,
       signals_generated: record.signalsGenerated,
@@ -320,7 +324,7 @@ export async function saveTrialEvents({ events, ...attempt }: TrialEventBatch): 
 
 // Cursor pagination keeps large exports independent of the REST row limit.
 // A short page may be a server cap. Only an empty page marks the end.
-const participantSummaryColumns = "id,external_id,platform,language,belief_incentive_arm,quiz_attempts,created_at,completed_at,payout_summary";
+const participantSummaryColumns = "id,external_id,platform,language,belief_incentive_arm,stake_arm,quiz_attempts,created_at,completed_at,payout_summary";
 
 async function* databaseRows(
   table: "participants" | "trials" | "trial_events",
@@ -409,7 +413,7 @@ export type ExportParticipant = ParticipantRecord & {
 };
 
 type ParticipantSummary = Pick<ParticipantRecord,
-  "id" | "externalId" | "platform" | "language" | "beliefIncentiveArm" |
+  "id" | "externalId" | "platform" | "language" | "beliefIncentiveArm" | "stakeArm" |
   "quizAttempts" | "createdAt" | "completedAt" | "payoutSummary"
 >;
 
@@ -476,7 +480,7 @@ export async function listInspectorData() {
   for await (const p of participantSummaries()) {
     participants.push({
       id: p.id, externalId: p.externalId, platform: p.platform, language: p.language,
-      beliefIncentiveArm: p.beliefIncentiveArm, quizAttempts: p.quizAttempts,
+      beliefIncentiveArm: p.beliefIncentiveArm, stakeArm: p.stakeArm, quizAttempts: p.quizAttempts,
       createdAt: p.createdAt, completedAt: p.completedAt, totalPay: p.payoutSummary?.totalPay,
     });
   }
@@ -515,8 +519,9 @@ function mapParticipantSummary(row: any): ParticipantSummary {
     id: row.id,
     externalId: row.external_id,
     platform: row.platform,
-    language: (row.language === "ja" ? "ja" : "en"),
+    language: parseLang(row.language),
     beliefIncentiveArm: row.belief_incentive_arm,
+    stakeArm: row.stake_arm ?? null,
     quizAttempts: row.quiz_attempts,
     completedAt: row.completed_at,
     payoutSummary: row.payout_summary,
@@ -554,7 +559,9 @@ function mapTrialRow(row: any): SavedTrialRecord {
     refreshIntervalMs: row.refresh_interval_ms,
     stakeLevel: row.stake_level,
     stakeAmount: Number(row.stake_amount),
-    costPerSignal: Number(row.cost_per_signal),
+    stakeArm: row.stake_arm ?? null,
+    discountFactor: row.discount_factor == null ? null : Number(row.discount_factor),
+    costPerSignal: row.cost_per_signal == null ? null : Number(row.cost_per_signal),
     trueState: row.true_state,
     signalsGenerated: row.signals_generated,
     signalsObservedCount: row.signals_observed_count,

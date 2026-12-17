@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
     const events: TrialEvent[] = [];
     for (const value of body.events) {
       const event = readEvent(value);
-      if (!event || event.signalStep > trial.signals.length) {
+      if (!event || (trial.discountFactor == null && event.signalStep > trial.signals.length)) {
         return NextResponse.json({ error: "Invalid trial event" }, { status: 400 });
       }
       events.push(event);

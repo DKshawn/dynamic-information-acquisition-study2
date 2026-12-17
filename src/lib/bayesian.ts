@@ -4,6 +4,7 @@ import {
   CommittedRevision,
   ObservedSignalEvent,
   PlannedTrial,
+  StakeArm,
   StakeLevel,
   SupplyMode,
 } from "@/types/experiment";
@@ -50,17 +51,16 @@ export function computeBayesianPosteriorB(
   signals: ObservedSignalEvent[],
   diagnosticity: number
 ): number {
-  let countB = 0;
-  let countA = 0;
-  for (const s of signals) {
-    if (s.signal === "B") countB++;
-    else countA++;
-  }
-  const diff = countB - countA;
-  const lr = Math.pow(diagnosticity / (1 - diagnosticity), diff);
-  const priorOdds = priorB / (1 - priorB);
-  const postOdds = priorOdds * lr;
-  return postOdds / (1 + postOdds);
+  const diff = signals.reduce((n, s) => n + (s.signal === "B" ? 1 : -1), 0);
+  return posteriorFromBalance(priorB, diff, diagnosticity);
+}
+
+export function posteriorFromBalance(priorB: number, diff: number, q: number): number {
+  // Use log odds so long, one-sided sequences never produce Infinity / Infinity.
+  const logOdds = Math.log(priorB / (1 - priorB)) + diff * Math.log(q / (1 - q));
+  if (logOdds >= 0) return 1 / (1 + Math.exp(-logOdds));
+  const odds = Math.exp(logOdds);
+  return odds / (1 + odds);
 }
 
 /**
@@ -99,26 +99,13 @@ export function getReportAtTime(
 }
 
 /**
- * Build the 2 practice trials + 24 randomized condition-matched main trials
- * for a single participant.
+ * Build the 3 practice trials + 24 randomized condition-matched main trials
+ * without the server's initial signal buffers. Local previews simulate signals on demand.
  */
-export function generateParticipantSchedule(seedStr: string): PlannedTrial[] {
+export function generateTrialPlan(seedStr: string, stakeArm: StakeArm): PlannedTrial[] {
   const rng = createRng(seedStr);
   const q = EXPERIMENT_CONFIG.signalDiagnosticity;
-  const maxSignals = EXPERIMENT_CONFIG.maxSignalsPerTrial;
-
-  const generateSignals = (trueState: CardOption): CardOption[] => {
-    const out: CardOption[] = [];
-    for (let k = 0; k < maxSignals; k++) {
-      const match = rng() < q;
-      if (match) {
-        out.push(trueState);
-      } else {
-        out.push(trueState === "B" ? "A" : "B");
-      }
-    }
-    return out;
-  };
+  const stakes = EXPERIMENT_CONFIG.stakeMenus[stakeArm];
 
   // Practice trials (cover all 3 supply regimes: fast, slow, self_paced)
   const practiceDefs: Array<{
@@ -141,7 +128,6 @@ export function generateParticipantSchedule(seedStr: string): PlannedTrial[] {
         ? def.priorStrength
         : Number((1 - def.priorStrength).toFixed(2));
     const trueState: CardOption = rng() < priorB ? "B" : "A";
-    const stakeCfg = EXPERIMENT_CONFIG.stakes[def.stakeLevel];
     const supplyCfg = EXPERIMENT_CONFIG.supplyModes[def.supplyMode];
     return {
       trialIndex: idx + 1,
@@ -155,10 +141,12 @@ export function generateParticipantSchedule(seedStr: string): PlannedTrial[] {
       supplyMode: def.supplyMode,
       refreshIntervalMs: supplyCfg.refreshIntervalMs,
       stakeLevel: def.stakeLevel,
-      stakeAmount: stakeCfg.amount,
-      costPerSignal: stakeCfg.costPerSignal,
+      stakeArm,
+      stakeAmount: stakes[def.stakeLevel],
+      discountFactor: EXPERIMENT_CONFIG.discountFactor,
+      costPerSignal: null,
       trueState,
-      signals: generateSignals(trueState),
+      signals: [],
     };
   });
 
@@ -184,7 +172,6 @@ export function generateParticipantSchedule(seedStr: string): PlannedTrial[] {
               ? priorStrength
               : Number((1 - priorStrength).toFixed(2));
           const trueState: CardOption = rng() < priorB ? "B" : "A";
-          const stakeCfg = EXPERIMENT_CONFIG.stakes[stakeLevel];
           const supplyCfg = EXPERIMENT_CONFIG.supplyModes[supplyMode];
 
           mainTrialsRaw.push({
@@ -199,10 +186,12 @@ export function generateParticipantSchedule(seedStr: string): PlannedTrial[] {
             supplyMode,
             refreshIntervalMs: supplyCfg.refreshIntervalMs,
             stakeLevel,
-            stakeAmount: stakeCfg.amount,
-            costPerSignal: stakeCfg.costPerSignal,
+            stakeArm,
+            stakeAmount: stakes[stakeLevel],
+            discountFactor: EXPERIMENT_CONFIG.discountFactor,
+            costPerSignal: null,
             trueState,
-            signals: generateSignals(trueState),
+            signals: [],
           });
         }
       }
